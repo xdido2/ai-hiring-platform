@@ -52,3 +52,6 @@ docs/architecture/diagrams/structurizr/.structurizr/
 
 # Claude Code local settings (machine-specific)
 .claude/settings.local.json
+
+# dbml2sql writes this on a failed compile
+docs/architecture/diagrams/dbml-error.log

@@ -1,0 +1,706 @@
+// AI Hiring Platform - database schema.
+//
+// Source of truth for tables, columns and relationships. Render or edit at
+// https://dbdiagram.io (paste this file), or generate PostgreSQL DDL with:
+//   dbml2sql schema.dbml --postgres
+//
+// Every column carries a note saying what it holds and which part of the
+// backend writes or reads it, so the schema can be read without the services
+// that use it. Where a note says "see erd.md", the authority for that rule is
+// erd.md, because DBML cannot express it:
+//   - partial unique indexes (one live session per application, one in-flight
+//     grading run per session, one active rubric per job)
+//   - CHECK constraints
+//   - GENERATED columns and the hnsw / gin index methods
+
+Project ai_hiring_platform {
+  database_type: 'PostgreSQL'
+  Note: '''
+  Voice-first first-round screening. 17 tables in four groups.
+
+  Conventions applied everywhere:
+  - `id uuid PRIMARY KEY DEFAULT gen_random_uuid()`; ids appear in URLs, so
+    sequential keys would make the pipeline enumerable.
+  - `created_at timestamptz NOT NULL DEFAULT now()`; `updated_at` only on
+    tables that are actually mutated.
+  - All timestamps are `timestamptz`. Never `timestamp`.
+  - Audio positions are integer milliseconds from session start, never wall
+    clock, so a quote stays clickable after the recording is re-encoded.
+  - `numeric` for every score. No floats for anything a recruiter reads.
+
+  Not modelled here: LangGraph's own checkpoint tables. They are created and
+  owned by `langgraph-checkpoint-postgres` and reached by `thread_id`. Our
+  tables store that id and never duplicate graph state.
+  '''
+}
+
+// ---------------------------------------------------------------- enums ----
+
+Enum user_role {
+  recruiter
+  hiring_manager
+  candidate
+}
+Enum job_status {
+  draft
+  open
+  paused
+  closed
+}
+Enum interview_language {
+  en
+  ru
+  uz
+}
+Enum interview_mode {
+  voice
+  text
+}
+Enum rubric_status {
+  draft
+  active
+  archived
+}
+Enum criterion_kind {
+  required_skill
+  must_check_topic
+  red_flag
+}
+Enum document_kind {
+  job_spec
+  reference
+  rubric_source
+  resume
+}
+Enum document_status {
+  uploaded
+  parsing
+  parsed
+  indexing
+  indexed
+  failed
+}
+Enum trust_level {
+  trusted
+  untrusted
+}
+Enum application_stage {
+  applied
+  invited
+  screening_in_progress
+  pending_review
+  shortlisted
+  rejected
+}
+Enum application_source {
+  self_apply
+  bulk_import
+}
+Enum session_status {
+  pending
+  active
+  disconnected
+  completed
+  abandoned
+  expired
+}
+Enum interview_phase {
+  intro
+  cv_probe
+  rubric_topics
+  follow_up
+  wrap_up
+  ended
+}
+Enum session_end_reason {
+  completed
+  budget_exhausted
+  candidate_left
+  timeout
+  error
+  aborted_by_recruiter
+}
+Enum recording_status {
+  pending
+  finalizing
+  ready
+  failed
+}
+Enum turn_speaker {
+  interviewer
+  candidate
+  system
+}
+Enum grading_status {
+  queued
+  running
+  awaiting_review
+  succeeded
+  failed
+}
+Enum grading_recommendation {
+  advance
+  reject
+  borderline
+}
+Enum criterion_verdict {
+  met
+  partially_met
+  not_met
+  not_assessed
+}
+Enum evidence_source {
+  transcript
+  resume
+  reference_doc
+}
+Enum verification_status {
+  verified_exact
+  verified_fuzzy
+  unverified
+}
+Enum review_decision {
+  approve_ai
+  override_advance
+  override_reject
+  shortlist
+  reject
+}
+Enum highlight_kind {
+  strength
+  gap
+}
+Enum message_role {
+  user
+  assistant
+}
+Enum message_modality {
+  text
+  voice
+}
+
+// ------------------------------------ view 1: identity, jobs, rubrics ----
+
+Table users {
+  id uuid [pk, default: `gen_random_uuid()`, note: 'PK. Also the JWT subject and part of several URLs, so random rather than sequential.']
+  email citext [not null, unique, note: 'Login identity. citext means Ivan@x.com and ivan@x.com cannot become two accounts - a duplicate candidate would split one person across two applications.']
+  password_hash text [note: 'Argon2 hash. NULL for invite-only candidates: they authenticate with an interview token and never set a password, so there is nothing to leak for most rows in this table.']
+  role user_role [not null, note: 'Selects which API surface answers. recruiter and hiring_manager reach api/v1, candidate reaches api/candidate. Read by the RBAC guard on every single request.']
+  full_name text [not null, note: 'Display name on the pipeline board, the scorecard header and the audit trail.']
+  locale text [not null, default: 'en', note: 'UI language, en | ru | uz. Deliberately separate from jobs.interview_language: a Russian-speaking recruiter can run an English interview.']
+  is_active boolean [not null, default: true, note: 'Soft disable. Login and invite resolution both refuse an inactive user. Rows are never hard-deleted because audit_log and review_decisions point at them.']
+  created_at timestamptz [not null, default: `now()`, note: 'Registration time.']
+  updated_at timestamptz [not null, default: `now()`, note: 'Touched on profile or role change. Used to invalidate cached principals.']
+
+  Note: '''
+  One table for every person, with a role enum. One auth path, one email
+  uniqueness rule. Candidate and recruiter separation is enforced by separate
+  API modules and response schemas (code-layout.md rule 4), not by splitting
+  the table - a candidate response schema has no rubric field to leak.
+  '''
+}
+
+Table jobs {
+  id uuid [pk, default: `gen_random_uuid()`, note: 'PK. Appears in recruiter URLs and in the candidate application link.']
+  title text [not null, note: 'Shown to the candidate on the application page and at the top of every scorecard.']
+  description text [note: 'Short free-text summary. The full specification is uploaded separately as a document with kind = job_spec, because only an uploaded document gets chunked and embedded for retrieval.']
+  status job_status [not null, default: 'draft', note: 'Intake gate. Only open accepts new applications; paused blocks new ones while letting issued invites run; closed is terminal. Checked by the application service before insert.']
+  interview_language interview_language [not null, note: 'Drives three choices at once: which STT model loads, which TTS voice speaks, and which language the prompts use. Snapshotted into the session so it cannot move mid-interview.']
+  interview_mode interview_mode [not null, default: 'voice', note: 'voice runs the full speech pipeline; text is the documented fallback when a candidate has no working microphone, so a hardware failure does not count against them.']
+  interviewer_voice_id text [note: 'TTS voice id for the speech process. NULL in text mode, where nothing is synthesized.']
+  interviewer_persona text [note: 'Prompt fragment describing tone and register. Lets one job sound formal and another friendly without forking the prompt template.']
+  max_turns smallint [not null, note: 'Hard ceiling on the turn loop, counted down in domain/interview/machine.py. Without it a talkative candidate and a curious model can run forever. CHECK between 1 and 60.']
+  max_duration_sec integer [not null, note: 'Wall-clock ceiling, enforced alongside max_turns so a single very long answer cannot blow the budget. CHECK between 60 and 5400.']
+  created_by uuid [not null, note: 'Owning recruiter. The ownership check before any edit reads this column.']
+  published_at timestamptz [note: 'Set the first time status becomes open. Kept apart from created_at because a draft can sit for weeks, and "how long has this been live" is the question recruiters actually ask.']
+  closed_at timestamptz [note: 'Set when the job closes. Closing is terminal: reopening would make "which rubric applied to this candidate" ambiguous, so a new hiring cycle is a new job row.']
+  created_at timestamptz [not null, default: `now()`, note: 'Draft creation time.']
+  updated_at timestamptz [not null, default: `now()`, note: 'Touched on any edit. Shown as "last changed" on the job list.']
+
+  indexes {
+    (status, created_at) [name: 'ix_jobs_status_created', note: 'Job list filtered by status, newest first - the recruiter landing page.']
+  }
+}
+
+Table rubrics {
+  id uuid [pk, default: `gen_random_uuid()`, note: 'PK. interview_sessions and grading_runs both pin this exact id, which is how a scorecard stays reproducible.']
+  job_id uuid [not null, note: 'Owning job. A rubric has no meaning outside one.']
+  version integer [not null, note: 'Monotonic per job, starting at 1. Editing a rubric that has been interviewed against creates version + 1 instead of mutating this row.']
+  status rubric_status [not null, default: 'draft', note: 'draft is freely editable, active is frozen and used by new interviews, archived is a superseded version kept so old scorecards still resolve. One active per job, enforced by a partial unique index (see erd.md).']
+  pass_threshold numeric(5,4) [note: 'Weighted score above which the recommendation leans advance. Advisory input to the grader, never a decision - only a human may move an application to a terminal stage.']
+  scoring_notes text [note: 'Free text passed to the grading prompt: how strict to be, what counts as partial credit. Versioned with the rubric, so a change in strictness is traceable.']
+  created_by uuid [not null, note: 'Recruiter who authored this version.']
+  created_at timestamptz [not null, default: `now()`, note: 'When this version was drafted.']
+  activated_at timestamptz [note: 'When this version became the live one. With version it reconstructs which rubric was in force on any given date, which is the question an appeal asks.']
+
+  indexes {
+    (job_id, version) [unique, name: 'uq_rubric_version', note: 'Version numbers cannot collide, even under a double-click on Save.']
+    (job_id) [name: 'ix_rubrics_job', note: 'Version list for a job. See erd.md: a partial unique index on the same column enforces one active rubric per job.']
+  }
+
+  Note: '''
+  Versioned, never edited in place. Editing an active rubric creates
+  version + 1, and interview_sessions.rubric_id pins the version a candidate
+  was actually graded against. Without this, editing a criterion silently
+  rewrites the meaning of scorecards already issued.
+  '''
+}
+
+Table rubric_criteria {
+  id uuid [pk, default: `gen_random_uuid()`, note: 'PK. Referenced by interview_turns (which criterion a question probed) and by criterion_scores (what was scored).']
+  rubric_id uuid [not null, note: 'Owning rubric version. Criteria are copied forward when a new version is created, never shared between versions.']
+  code text [not null, note: 'Stable slug such as async_python. Used in prompts and in the UI so renaming the title breaks nothing.']
+  title text [not null, note: 'Scorecard row label, and what the recruiter sees in the comparison table.']
+  description text [note: 'What "met" means for this criterion, in words. Goes into the grading prompt verbatim - this is the main lever on grading consistency.']
+  kind criterion_kind [not null, note: 'required_skill and must_check_topic must each receive at least one question during the rubric_topics phase; red_flag is only scored if it surfaces on its own. The interview policy reads this to plan coverage.']
+  weight numeric(5,4) [not null, note: 'Share of the overall score. Weights sum to 1 per rubric, checked by the service layer when the rubric is activated - a per-row CHECK cannot see the set. CHECK > 0 and <= 1.']
+  max_score smallint [not null, default: 5, note: 'Scale ceiling for this row, so one criterion can be scored 0-3 while another is 0-5. Copied onto criterion_scores so an old scorecard keeps its scale.']
+  probe_hint text [note: 'Seed text the interview policy turns into an actual spoken question. This column is the difference between a generic interview and one about this job.']
+  order_index smallint [not null, note: 'Scorecard ordering, and the default order topics are covered in.']
+  created_at timestamptz [not null, default: `now()`, note: 'Authoring time.']
+
+  indexes {
+    (rubric_id, code) [unique, name: 'uq_criterion_code', note: 'A slug identifies exactly one criterion inside a rubric, so prompts can reference it by name.']
+    (rubric_id, order_index) [name: 'ix_criteria_order', note: 'Rendering the rubric and the scorecard in order.']
+  }
+}
+
+// ----------------------------------- view 2: documents and retrieval ----
+
+Table documents {
+  id uuid [pk, default: `gen_random_uuid()`, note: 'PK. The ingestion job and every citation path address a document by this.']
+  kind document_kind [not null, note: 'Decides trust and usage: resume is candidate-supplied and untrusted, job_spec and reference are recruiter-supplied material the grader may check claims against, rubric_source is the document a rubric was drafted from.']
+  job_id uuid [note: 'Owning job. NULL for a resume, which belongs to an application rather than to a job.']
+  uploaded_by uuid [not null, note: 'Who uploaded it. For a resume this is the candidate, which is what makes the row untrusted.']
+  filename text [not null, note: 'Original name, for display only. Never used as a storage key - a candidate-controlled string must not reach the object store path.']
+  mime_type text [not null, note: 'Selects the parser. Anything outside pdf, docx and txt is rejected at upload rather than failing later in the worker.']
+  size_bytes bigint [not null, note: 'Checked against the upload limit before the object is accepted. The Nginx body limit is the outer guard; this is the recorded fact.']
+  storage_bucket text [not null, note: 'MinIO bucket. Stored rather than derived so a bucket rename does not orphan old objects.']
+  storage_key text [not null, note: 'MinIO object key. The database holds the pointer; the bytes never enter Postgres.']
+  checksum_sha256 text [not null, note: 'Hash of the uploaded bytes, used as the ingestion idempotency key: re-uploading the same file for the same job is a no-op instead of a second copy of the corpus. See erd.md for the exact unique index.']
+  trust_level trust_level [not null, note: 'untrusted content may never be placed in a system prompt position. Carried as data so the retrieval layer can enforce it and a test can assert it - a naming convention cannot be queried.']
+  status document_status [not null, default: 'uploaded', note: 'Ingestion pipeline state, advanced by the worker: uploaded to parsing to parsed to indexing to indexed. The UI reads it to say whether this corpus is searchable yet.']
+  detected_language text [note: 'Set by the parser. Warns when a CV is in a language the interview does not run in, and informs how the text is chunked.']
+  page_count integer [note: 'Used for citation display ("page 3") and as a rough cost estimate before embedding is enqueued.']
+  sanitation_report text [note: 'What the injection filter stripped and why. A security control that silently modifies candidate data needs an audit trail, otherwise a false positive is undebuggable.']
+  error text [note: 'Parser or embedding failure, surfaced to the recruiter so a failed upload is actionable instead of silently missing from search.']
+  created_at timestamptz [not null, default: `now()`, note: 'Upload time.']
+  indexed_at timestamptz [note: 'Set when the last chunk is embedded. Until it is non-NULL the document is not fully searchable, which is what the "corpus ready" check reads.']
+
+  Note: '''
+  trust_level is a column, not a convention. A resume is candidate-supplied
+  text that later reaches an LLM prompt - the prompt-injection surface. Trust
+  carried as data lets retrieval refuse to put an untrusted chunk in a system
+  prompt position, and gives sanitation somewhere to record what it removed.
+  A naming convention cannot be queried, tested or audited.
+  '''
+
+  indexes {
+    (job_id, kind, status) [name: 'ix_documents_job_kind_status', note: 'Answers "is this job corpus indexed yet" in one query.']
+    (checksum_sha256) [name: 'ix_documents_checksum', note: 'Duplicate detection on upload. See erd.md: the real index is unique on (kind, coalesce(job_id, zero-uuid), checksum_sha256).']
+  }
+}
+
+Table document_chunks {
+  id uuid [pk, default: `gen_random_uuid()`, note: 'PK. Cited directly by evidence rows when a quote comes from a document rather than from speech.']
+  document_id uuid [not null, note: 'Parent document. Cascade delete: chunks have no meaning without it.']
+  chunk_index integer [not null, note: 'Position within the document. With document_id it is the natural key, which makes re-chunking idempotent instead of additive.']
+  content text [not null, note: 'Sanitized text only. The raw extracted text never lands here - what is stored is what the retrieval layer is allowed to show a model.']
+  content_tsv tsvector [note: 'Keyword half of hybrid search. A GENERATED column computed by Postgres from content, so it cannot drift out of sync the way an application-maintained copy would. gin index.']
+  token_count integer [not null, note: 'Prompt budget arithmetic: how many chunks fit alongside the transcript before the context window is the binding constraint.']
+  page_from integer [note: 'Citation target, so the UI can say which page a quote came from.']
+  page_to integer [note: 'End page for a chunk that spans a page break.']
+  section_path text [note: 'Breadcrumb such as "Experience > Acme Corp". Restores the context a bare chunk loses, which measurably improves both retrieval and how the model reads the quote.']
+  embedding "vector(768)" [note: 'Vector half of hybrid search. NULL until the worker embeds the chunk, because chunking is cheap and embedding is the expensive part on an 8 GB host. hnsw index with vector_cosine_ops.']
+  embedding_model text [note: 'Which model produced this vector. Mixing models inside one index silently destroys recall, so the column exists to make the mix detectable.']
+  embedding_version smallint [note: 'Bumped when the model or the chunking strategy changes, so a re-embed can be driven by version instead of by re-uploading the corpus.']
+  created_at timestamptz [not null, default: `now()`, note: 'Chunk creation time, which is when ingestion committed - not when embedding finished.']
+
+  indexes {
+    (document_id, chunk_index) [unique, name: 'uq_chunk_index', note: 'Makes re-chunking an upsert rather than a duplicate.']
+  }
+
+  Note: '''
+  embedding is nullable on purpose. Chunking is cheap and deterministic;
+  embedding is the expensive part on an 8 GB host. Splitting them lets
+  ingestion commit chunks and enqueue embedding separately, and lets a model
+  change re-embed by version instead of re-uploading the corpus.
+
+  HNSW rather than IVFFlat: IVFFlat needs a populated table to pick a useful
+  list count, and this corpus starts empty and grows per job. The index is not
+  partitioned per job - filtered search runs as a post-filter over the HNSW
+  scan, which avoids the recall collapse that pre-filtering an ANN index causes.
+  '''
+}
+
+// -------------------- view 3: application, interview and grading ----
+
+Table applications {
+  id uuid [pk, default: `gen_random_uuid()`, note: 'PK. Appears in the candidate-facing URL, which is the main reason ids in this schema are uuid and not sequential.']
+  job_id uuid [not null, note: 'Which job this is an application to.']
+  candidate_user_id uuid [not null, note: 'Who applied. Every candidate-facing query filters on this column, so it is the authorization boundary for the whole candidate surface.']
+  stage application_stage [not null, default: 'applied', note: 'Current pipeline position, and the column the recruiter board groups by. Only a review_decisions row may move it to shortlisted or rejected - the AI never writes a terminal stage.']
+  resume_document_id uuid [note: 'The CV this application was made with. NULL until the candidate uploads one.']
+  cv_profile jsonb [note: 'Parsed CV: skills, roles, dates. jsonb rather than normalized tables because nothing queries across candidate skills yet; the comparison dashboard queries scores. Normalize when "filter by skill" becomes a feature.']
+  probing_topics jsonb [note: 'Follow-up seeds computed from CV against job requirements. This is what makes the cv_probe phase specific to this candidate instead of a generic question set.']
+  cv_match_score numeric(5,4) [note: 'Cheap pre-interview ranking signal from CV against job. Advisory for ordering the queue; never a filter that drops a candidate on its own.']
+  source application_source [not null, default: 'self_apply', note: 'self_apply or bulk_import. Decides whether an invite is sent automatically and how the candidate account was created.']
+  created_at timestamptz [not null, default: `now()`, note: 'When the candidate applied.']
+  updated_at timestamptz [not null, default: `now()`, note: 'Touched on every stage transition. Drives the "stale, no movement for N days" view.']
+
+  indexes {
+    (job_id, candidate_user_id) [unique, name: 'uq_application', note: 'One application per candidate per job. Stops a double-submitted form from creating a second pipeline entry.']
+    (job_id, stage, created_at) [name: 'ix_applications_board', note: 'The recruiter pipeline board, grouped by stage, newest first.']
+    (candidate_user_id) [name: 'ix_applications_candidate', note: 'The candidate own-applications list, and the authorization check behind it.']
+  }
+}
+
+Table interview_invites {
+  id uuid [pk, default: `gen_random_uuid()`, note: 'PK. Internal only - the link the candidate receives carries the raw token, never this id.']
+  application_id uuid [not null, note: 'What the invite grants access to. Resolving an invite yields exactly this application and nothing else.']
+  token_hash text [not null, unique, note: 'sha256 of an opaque random token. The raw token is returned once at creation and never stored, so a database dump hands over no working interview links. Lookup is by hash.']
+  expires_at timestamptz [not null, note: 'Short-lived by design. An expired invite cannot start a session, which bounds how long a leaked link stays dangerous.']
+  consumed_at timestamptz [note: 'Set on first successful use. A second click resolves the already-started session instead of beginning a new interview - the resume path, not a fresh one.']
+  revoked_at timestamptz [note: 'Manual kill switch for a link sent to the wrong person. A revoked invite fails even before it expires.']
+  created_by uuid [not null, note: 'Recruiter who issued it. Reissuing after an expiry creates a new row rather than editing this one, so the history of who sent what survives.']
+  created_at timestamptz [not null, default: `now()`, note: 'Issue time.']
+
+  indexes {
+    (application_id, created_at) [name: 'ix_invites_application', note: 'Invite history for one application - how many were sent, and when.']
+  }
+}
+
+Table interview_sessions {
+  id uuid [pk, default: `gen_random_uuid()`, note: 'PK. The WebSocket, the recording and every turn hang off this row.']
+  application_id uuid [not null, note: 'Whose interview this is. With the partial unique index below, it is what stops a second concurrent session.']
+  rubric_id uuid [not null, note: 'The exact rubric version this candidate was interviewed and graded against. Pinned at session start so a later rubric edit cannot retroactively change what this interview meant.']
+  status session_status [not null, default: 'pending', note: 'Lifecycle: pending to active, disconnected on a dropped socket, then one terminal value. The reaper job and the resume path both branch on it. CHECK ck_consent_before_capture: the row may not leave pending while consent_at is NULL.']
+  consent_at timestamptz [note: 'When the candidate explicitly agreed to be recorded, captured by the device check before the socket opens (FR-C-07). NULL only while the session is still pending - no audio frame may be accepted before this is set. A recorded interview with no consent row is the single data point a complaint asks for, so it is a column rather than a log line.']
+  phase interview_phase [not null, default: 'intro', note: 'Which stage of the conversation is running: intro, cv_probe, rubric_topics, follow_up, wrap_up. The interview policy reads it to decide what kind of question comes next.']
+  thread_id text [not null, unique, note: 'LangGraph checkpoint thread id. The conversation lives in the checkpoint addressed by this value, not in the socket and not in this table - which is exactly why a refresh can resume mid-interview.']
+  language interview_language [not null, note: 'Snapshot from jobs. Copied rather than joined so that editing the job mid-interview cannot switch languages on a candidate who is already speaking.']
+  mode interview_mode [not null, note: 'Snapshot from jobs of how the interview was meant to run, for the same reason as language.']
+  effective_mode interview_mode [not null, note: 'How the interview actually ran. Starts equal to mode and flips to text when the voice path degrades mid-session - a revoked microphone (EC-M-01) or repeated TTS failure (EC-S-07). The recruiter has to know an interview was not actually spoken, and comparing a typed interview against spoken ones without knowing is exactly the unfairness FAIR forbids.']
+  max_turns smallint [not null, note: 'Snapshot of the turn budget. The budget cannot move mid-interview: a candidate must not be cut short because someone edited the job while they were talking.']
+  max_duration_sec integer [not null, note: 'Snapshot of the time budget, same reasoning.']
+  turn_count smallint [not null, default: 0, note: 'Turns used so far, checked against max_turns by the state machine before each new question.']
+  elapsed_sec integer [not null, default: 0, note: 'Accumulated speaking time, checked against max_duration_sec. Accumulated rather than derived from started_at, so a disconnect gap does not count against the candidate.']
+  reconnect_count smallint [not null, default: 0, note: 'How many times the socket dropped and resumed. A quality signal, and the number that makes a "the connection failed, do not hold it against me" complaint checkable.']
+  llm_prompt_tokens integer [not null, default: 0, note: 'Prompt tokens spent on interview turns so far. Accumulated per turn so the ceiling in NFR-19 can be checked before the next call rather than discovered on the invoice.']
+  llm_completion_tokens integer [not null, default: 0, note: 'Completion tokens spent on interview turns so far.']
+  llm_cost_usd numeric(10,6) [not null, default: 0, note: 'Running provider spend for this interview. When it crosses the configured ceiling the graph routes to wrap_up instead of asking another question - a ceiling that is not recorded cannot be enforced. numeric, never float: this is money.']
+  recording_object_key text [note: 'MinIO key of the mixed session recording, written by the worker once the interview ends.']
+  recording_status recording_status [not null, default: 'pending', note: 'Finalize pipeline state. The player stays disabled until it is ready; failed is what makes a lost recording visible instead of silently absent.']
+  recording_duration_ms integer [note: 'Length of the mixed recording. Lets the player render a timeline before the audio is fetched.']
+  end_reason session_end_reason [note: 'Why the interview stopped. completed and budget_exhausted are normal; candidate_left, timeout and error are not, and a scorecard built on one of them has to say so.']
+  started_at timestamptz [note: 'First turn time. NULL while the session is still pending.']
+  last_activity_at timestamptz [note: 'Touched on every frame. The reaper job reads it to move an abandoned active session out of the live state, which is what frees the concurrency slot.']
+  ended_at timestamptz [note: 'When the session reached a terminal status.']
+
+  indexes {
+    (application_id, started_at) [name: 'ix_sessions_application', note: 'Session history and the resume lookup, newest first.']
+    (status, last_activity_at) [name: 'ix_sessions_reaper', note: 'The reaper job: find active sessions with no recent activity and mark them abandoned.']
+    (application_id) [name: 'ix_sessions_live', note: 'See erd.md: the real index is a partial UNIQUE where status in (pending, active, disconnected). That is what makes a double-clicked invite link fail in the database rather than in a check-then-insert race in Python.']
+  }
+
+  Note: '''
+  thread_id plus the partial unique index is the whole disconnect/resume
+  story. The WebSocket holds nothing. A browser refresh opens a new socket,
+  resolves the same thread_id and resumes at the same question.
+  '''
+}
+
+Table interview_turns {
+  id uuid [pk, default: `gen_random_uuid()`, note: 'PK. Cited by evidence rows, which is how a score links back to the moment it came from.']
+  session_id uuid [not null, note: 'Parent session. Cascade delete.']
+  turn_index smallint [not null, note: 'Monotonic position in the conversation. Unique per session, so a retried write cannot produce two turn 7s.']
+  speaker turn_speaker [not null, note: 'interviewer, candidate or system. Stored per row instead of inferred, which is what removes the need for speaker diarization on the audio - the segments are already labelled.']
+  text text [note: 'The transcript for a candidate turn, or the generated question for an interviewer turn. This is the text the grader quotes from.']
+  started_ms integer [not null, note: 'Offset from session start in milliseconds, never wall clock. Keeps a quote clickable after the recording is re-encoded or re-mixed.']
+  ended_ms integer [note: 'End offset. CHECK ended_ms >= started_ms.']
+  truncated_at_ms integer [note: 'Where barge-in cut playback. The candidate interrupted, so the interviewer audio after this point was never actually heard and must not be quoted as if it were.']
+  was_interrupted boolean [not null, default: false, note: 'Whether this turn was cut short by barge-in. Read by the grader, which should not treat a half-delivered question as asked.']
+  flags jsonb [not null, default: `'{}'`, note: 'Degradations recorded on this turn, as a flat object of true keys. Known keys: language_mismatch (EC-B-06, candidate answered in another language), unintelligible (EC-S-01, STT returned nothing usable), fallback_question (EC-S-04, the model failed and a fixed rubric question was used), tts_degraded (EC-S-07, delivered as text), audio_missing (EC-D-01, object storage was down and only the transcript survived), safety_block (EC-S-08). Without these, a degraded interview looks identical to a clean one at review time, and the grader cannot discount a turn it should not trust. jsonb rather than columns because the list grows with every new failure mode; a gin index makes "show me degraded interviews" one query.']
+  audio_object_key text [note: 'MinIO key of the per-turn audio segment. Per-turn objects exist because labelled segments are what let the system skip diarization; see erd.md open question on whether they survive after the mix.']
+  criterion_id uuid [note: 'Which rubric criterion this question was probing. This is what makes rubric coverage measurable: a criterion with no turn pointing at it was never asked, and must be scored not_assessed.']
+  stt_confidence numeric(5,4) [note: 'Recognition confidence. A low value is a reason to ask for a repeat rather than to score a misheard answer.']
+  stt_model text [note: 'Which STT model produced this transcript. Needed to interpret a WER measurement after a model change.']
+  stt_latency_ms integer [note: 'Transcription time for this turn. Part of the per-turn latency budget the spike measures.']
+  llm_ttft_ms integer [note: 'Time to first token from the LLM. The dominant term in perceived response delay, measured against the 1.2 s conversational threshold.']
+  tts_first_chunk_ms integer [note: 'Time to the first synthesized audio chunk. Together with the two above it decomposes a slow turn into which stage was actually slow.']
+  created_at timestamptz [not null, default: `now()`, note: 'Row write time, which is not the same as started_ms - one is wall clock, the other is position in the recording.']
+
+  indexes {
+    (session_id, turn_index) [unique, name: 'uq_turn_index', note: 'Transcript ordering, and protection against a duplicated write on retry.']
+    (session_id, started_ms) [name: 'ix_turns_playback', note: 'Transcript to audio sync while the recruiter scrubs the recording.']
+  }
+}
+
+Table grading_runs {
+  id uuid [pk, default: `gen_random_uuid()`, note: 'PK. One row is one attempt at producing a scorecard.']
+  session_id uuid [not null, note: 'The interview being graded.']
+  rubric_id uuid [not null, note: 'The rubric version graded against, copied from the session. Stored again here so a run is self-describing without a join.']
+  status grading_status [not null, default: 'queued', note: 'Worker lifecycle. awaiting_review is the human-interrupt state: the graph paused because something needs a person, rather than having failed.']
+  idempotency_key text [not null, unique, note: 'hash(session, rubric, transcript, prompt_version). Derived, not random, so a retried worker job produces the same key and collides instead of writing a second scorecard for the same interview.']
+  thread_id text [unique, note: 'Checkpoint thread for the grading graph, so a run interrupted for human review can resume where it paused.']
+  attempt smallint [not null, default: 1, note: 'Retry counter. Distinguishes a transient failure that was retried from a genuinely unstable grader.']
+  transcript_checksum text [note: 'Hash of the transcript this run read. If it differs from the current transcript, the scorecard is stale and must not be shown as current.']
+  llm_model text [note: 'Exact model that produced the scores. A consistency measurement across model versions is meaningless without it.']
+  prompt_version text [note: 'Which prompt template was used. Changing the prompt changes the scores, so the version is part of the idempotency key.']
+  temperature numeric(3,2) [note: 'Sampling temperature, 0 for reproducibility. Recorded because a reproducibility claim with an unrecorded temperature is not a claim.']
+  seed integer [note: 'Sampling seed where the provider supports it. The remaining honest gap: a hosted API can still be non-deterministic, which the ADR states plainly.']
+  overall_score numeric(6,2) [note: 'Weighted total across criterion_scores. Derived, stored for cheap sorting on the comparison dashboard.']
+  recommendation grading_recommendation [note: 'advance, reject or borderline. The AI output is a recommendation plus evidence, never a decision - the stage only moves through review_decisions.']
+  summary text [note: 'Short narrative for the top of the scorecard. Must not contain a claim that no criterion_scores row supports. The bullet points that used to live here as jsonb are now rows in run_highlights, so each one reaches evidence through a score.']
+  error text [note: 'Failure message when status is failed. Visible to the recruiter, because a scorecard that is simply missing is worse than one that says why.']
+  llm_prompt_tokens integer [not null, default: 0, note: 'Prompt tokens this run consumed. With the session counters it gives the full per-candidate spend that NFR-19 bounds.']
+  llm_completion_tokens integer [not null, default: 0, note: 'Completion tokens this run consumed.']
+  llm_cost_usd numeric(10,6) [not null, default: 0, note: 'Provider spend for this grading run. A retry that exceeds the per-application ceiling fails the run rather than spending past it.']
+  started_at timestamptz [note: 'When the worker picked the job up.']
+  finished_at timestamptz [note: 'When it finished. The difference is the grading cost figure reported in the defence.']
+
+  indexes {
+    (session_id, started_at) [name: 'ix_grading_latest', note: 'Latest scorecard for a session, newest first.']
+    (status) [name: 'ix_grading_pickup', note: 'See erd.md: partial, where status in (queued, running) - worker pickup and stuck-job detection, plus a partial UNIQUE on session_id allowing one in-flight run.']
+  }
+
+  Note: '''
+  Recording llm_model, prompt_version, temperature and seed is what makes a
+  reported consistency number mean anything - without them the measurement has
+  no independent variable.
+  '''
+}
+
+Table criterion_scores {
+  id uuid [pk, default: `gen_random_uuid()`, note: 'PK. One row per rubric criterion per grading run - the scorecard is this table.']
+  grading_run_id uuid [not null, note: 'Parent run. Cascade delete: a scorecard is replaced whole, never patched row by row.']
+  criterion_id uuid [not null, note: 'Which criterion was scored. The system may not score anything the rubric does not name, so there is no row without one.']
+  score numeric(6,2) [note: 'Points awarded, on this criterion scale. Not an independent value: FR-E-07 says the model emits a verdict and never a number, so this column is a materialized function of verdict and max_score, enforced by CHECK ck_score_from_verdict (met = max_score, partially_met = half, not_met = 0, not_assessed = NULL; see erd.md). Stored rather than computed on read so the weighted total is one SUM.']
+  max_score smallint [not null, note: 'Scale ceiling copied from the criterion at grading time, so an old scorecard keeps its scale after the rubric changes.']
+  verdict criterion_verdict [not null, note: 'met, partially_met, not_met or not_assessed. The verdict, not the number, is what the recruiter reads first - a bare number invites false precision.']
+  confidence numeric(5,4) [note: 'How sure the grader is. Low confidence is what routes a row into the human queue rather than quietly averaging into the total.']
+  needs_review boolean [not null, default: false, note: 'Routes this row to the human interrupt. Set on low confidence, on a red_flag hit, or on a disputed quote.']
+  rationale text [note: 'Why this verdict, in words. Must be supported by the evidence rows below it - a rationale citing something not in evidence is the failure mode this schema exists to prevent.']
+  created_at timestamptz [not null, default: `now()`, note: 'Write time, inside the grading transaction.']
+
+  indexes {
+    (grading_run_id, criterion_id) [unique, name: 'uq_score_per_criterion', note: 'One score per criterion per run. A retried partial write cannot produce two rows for the same criterion.']
+    (grading_run_id) [name: 'ix_scores_borderline', note: 'See erd.md: partial, where needs_review - the borderline queue the human gate works through.']
+  }
+
+  Note: '''
+  A score cannot exist without evidence. That is a cardinality rule across two
+  tables, so it is not a column CHECK: a deferrable assertion inside the
+  grading transaction requires at least one evidence row for every verdict
+  other than not_assessed. not_assessed is the honest escape hatch - the topic
+  never came up, so there is nothing to quote.
+  '''
+}
+
+Table run_highlights {
+  id uuid [pk, default: `gen_random_uuid()`, note: 'PK. One bullet point on the scorecard.']
+  grading_run_id uuid [not null, note: 'Parent run. Cascade delete, like every other part of a scorecard.']
+  criterion_score_id uuid [not null, note: 'The score this bullet point is about. NOT NULL is the whole point of this table: FR-E-05 requires every strength and concern to link to evidence, and evidence hangs off a score. A strength that belongs to no criterion is an impression, which FAIR-02 forbids.']
+  kind highlight_kind [not null, note: 'strength or gap. Lets the UI show two columns from one table without a second query.']
+  text text [not null, note: 'The sentence the recruiter reads. Must be supported by the evidence under its criterion_score_id - that chain is what makes it checkable rather than an impression.']
+  order_index smallint [not null, note: 'Display order within its kind, so the grader can rank what matters most.']
+  created_at timestamptz [not null, default: `now()`, note: 'Write time, inside the grading transaction.']
+
+  indexes {
+    (grading_run_id, kind, order_index) [name: 'ix_highlights_run', note: 'Scorecard render: strengths and gaps in order, one query.']
+    (criterion_score_id) [name: 'ix_highlights_score', note: 'Which bullet points cite a given score - read when a candidate disputes one criterion.']
+  }
+
+  Note: '''
+  Replaces the free jsonb strengths and gaps columns on grading_runs. Those
+  could not satisfy FR-E-05: evidence hangs off criterion_score_id, so a
+  bullet point stored as loose JSON had no path to a verified quote and the
+  requirement was unenforceable by construction.
+
+  With this table the chain is structural: highlight to criterion_score to
+  evidence to a quote with a timestamp. The same deferrable assertion that
+  requires evidence for a scored criterion therefore covers strengths and
+  concerns too, instead of needing a second rule nobody would write.
+  '''
+}
+
+Table evidence {
+  id uuid [pk, default: `gen_random_uuid()`, note: 'PK. The clickable citation under a score.']
+  criterion_score_id uuid [not null, note: 'The score this evidence supports. Cascade delete.']
+  source evidence_source [not null, note: 'transcript, resume or reference_doc. Decides which of the two target column groups below must be filled - see the CHECK in erd.md.']
+  quote text [not null, note: 'Exact substring of the source. Stored rather than re-derived so the scorecard renders without reading the transcript again, and so a later edit elsewhere cannot silently change what was quoted.']
+  turn_id uuid [note: 'Which turn the quote came from. Required when source = transcript, NULL otherwise.']
+  start_ms integer [note: 'Audio offset of the quote, which is what makes it clickable: the recruiter jumps straight to the moment the candidate said it. Required when source = transcript.']
+  end_ms integer [note: 'End of the quoted span, so the player can highlight rather than just seek.']
+  document_chunk_id uuid [note: 'Which chunk the quote came from. Required when source is resume or reference_doc, NULL otherwise.']
+  match_offset integer [note: 'Character offset of the quote inside the source text, for highlighting the exact span in the document view.']
+  match_score numeric(5,4) [note: 'Similarity of the claimed quote to what was actually found, when the match was fuzzy rather than exact.']
+  verification verification_status [not null, note: 'The result of re-locating the quote in the stored source: verified_exact, verified_fuzzy or unverified. An unverified quote is a hallucinated one, and the UI must say so instead of displaying it as fact.']
+  created_at timestamptz [not null, default: `now()`, note: 'Write time, inside the grading transaction.']
+
+  indexes {
+    (criterion_score_id) [name: 'ix_evidence_score', note: 'All evidence for one score - the scorecard render path.']
+    (turn_id) [name: 'ix_evidence_turn', note: 'What else was cited from this turn, used when a candidate disputes one answer.']
+  }
+
+  Note: '''
+  CHECK ck_evidence_target (see erd.md) forces the shape to match the source:
+  a transcript quote carries turn_id, start_ms and end_ms and no chunk; a
+  document quote carries a chunk and no turn.
+
+  verification exists because a claimed quote is not enough. The grading graph
+  re-locates each quote in the stored transcript and records whether it matched
+  exactly, fuzzily, or not at all. An unverified quote is a hallucinated one,
+  and the scorecard has to be able to say so instead of displaying it as fact.
+  '''
+}
+
+// ------------------------- view 4: decisions, audit and assistant ----
+
+Table review_decisions {
+  id uuid [pk, default: `gen_random_uuid()`, note: 'PK. One row is one human decision, and this table is the only path to a terminal stage.']
+  application_id uuid [not null, note: 'The candidate being decided on.']
+  grading_run_id uuid [note: 'The scorecard the reviewer was looking at. NULL when a recruiter decides without one, which is itself worth recording.']
+  reviewer_user_id uuid [not null, note: 'Who decided. NOT NULL: a decision with no accountable person is the thing this table exists to prevent.']
+  decision review_decision [not null, note: 'approve_ai accepts the recommendation; the override values reject it. Keeping them distinct is what makes "how often do recruiters disagree with the model" a measurable number.']
+  previous_stage application_stage [not null, note: 'Stage before the decision. Stored so the history is readable without replaying every earlier row.']
+  new_stage application_stage [not null, note: 'Stage after. applications.stage is set to this value in the same transaction.']
+  reason text [not null, note: 'Why. NOT NULL deliberately: an override without a reason is not an override, it is an unexplained decision, and this is the column an appeal months later actually reads.']
+  created_at timestamptz [not null, default: `now()`, note: 'When the decision was made. Append-only, so this is also the ordering key of the decision history.']
+
+  indexes {
+    (application_id, created_at) [name: 'ix_decisions_application', note: 'Decision history for one candidate, newest first.']
+  }
+
+  Note: '''
+  Append-only: no updated_at, no deletes. A recruiter changing their mind
+  inserts a second row. Current stage lives on applications.stage; this table
+  is the history of who decided what and why.
+  '''
+}
+
+Table audit_log {
+  id uuid [pk, default: `gen_random_uuid()`, note: 'PK.']
+  actor_user_id uuid [note: 'Who acted. NULL for system actions such as the reaper job expiring a session - and a NULL here is meaningful, not missing data.']
+  actor_role user_role [note: 'Role at the time of the action, copied rather than joined. A user whose role changes later must not retroactively rewrite what their past actions looked like.']
+  action text [not null, note: 'Dotted verb such as interview.resumed or invite.consumed. Text rather than an enum because the list grows with every feature and an audit write must never fail on an unknown value.']
+  entity_type text [not null, note: 'What kind of thing was acted on, paired with entity_id. A loose pair rather than real foreign keys, so the log survives the deletion of what it describes.']
+  entity_id uuid [note: 'Which row. No FK on purpose - see entity_type.']
+  payload jsonb [note: 'Action-specific detail: what changed, from what to what. Free-form because every action type carries something different.']
+  ip inet [note: 'Source address. Relevant for invite consumption, where "who actually opened this link" is a security question.']
+  user_agent text [note: 'Client string, for the same reason as ip.']
+  created_at timestamptz [not null, default: `now()`, note: 'When it happened. The log is append-only and ordered by this.']
+
+  indexes {
+    (entity_type, entity_id, created_at) [name: 'ix_audit_entity', note: 'Full audit trail for one entity, newest first - the "reconstruct why this candidate was rejected" query.']
+    (actor_user_id, created_at) [name: 'ix_audit_actor', note: 'Everything one person did, for an access review.']
+  }
+}
+
+Table assistant_conversations {
+  id uuid [pk, default: `gen_random_uuid()`, note: 'PK. One thread of recruiter questions about the candidate pool.']
+  recruiter_user_id uuid [not null, note: 'Owner. The assistant answers only from data this recruiter may already see, so this column is also the retrieval filter.']
+  job_id uuid [note: 'Scope. NULL means a cross-job question, which widens what retrieval may read.']
+  title text [note: 'Short label for the conversation list, generated from the first question.']
+  created_at timestamptz [not null, default: `now()`, note: 'Thread start time, and the ordering key of the sidebar.']
+
+  indexes {
+    (recruiter_user_id, created_at) [name: 'ix_conversations_recruiter', note: 'The conversation sidebar, newest first.']
+  }
+}
+
+Table assistant_messages {
+  id uuid [pk, default: `gen_random_uuid()`, note: 'PK.']
+  conversation_id uuid [not null, note: 'Parent thread. Cascade delete.']
+  role message_role [not null, note: 'user or assistant. Replays the thread as prompt history on the next question.']
+  content text [not null, note: 'Message text. For an assistant message this is the answer the recruiter reads.']
+  citations jsonb [note: 'What the answer was based on: turn_id plus start_ms, or chunk_id. The assistant is held to the same standard as the grader - an answer with no citation is not trustworthy, and this column is what the UI renders as a source link.']
+  modality message_modality [not null, default: 'text', note: 'Whether the recruiter typed or spoke. Voice goes through the same speech process as the interview, which is why the column exists at all.']
+  audio_object_key text [note: 'MinIO key of the spoken answer, when modality is voice.']
+  latency_ms integer [note: 'End-to-end answer time. The assistant has a looser budget than the interview, but it is still measured rather than assumed.']
+  created_at timestamptz [not null, default: `now()`, note: 'Ordering key within the thread.']
+
+  indexes {
+    (conversation_id, created_at) [name: 'ix_messages_conversation', note: 'Replaying one thread in order.']
+  }
+}
+
+// ------------------------------------------------------------- refs ----
+
+Ref: jobs.created_by > users.id
+Ref: rubrics.job_id > jobs.id [delete: cascade]
+Ref: rubrics.created_by > users.id
+Ref: rubric_criteria.rubric_id > rubrics.id [delete: cascade]
+
+Ref: documents.job_id > jobs.id
+Ref: documents.uploaded_by > users.id
+Ref: document_chunks.document_id > documents.id [delete: cascade]
+
+Ref: applications.job_id > jobs.id
+Ref: applications.candidate_user_id > users.id
+Ref: applications.resume_document_id > documents.id
+
+Ref: interview_invites.application_id > applications.id [delete: cascade]
+Ref: interview_invites.created_by > users.id
+
+Ref: interview_sessions.application_id > applications.id
+Ref: interview_sessions.rubric_id > rubrics.id
+
+Ref: interview_turns.session_id > interview_sessions.id [delete: cascade]
+Ref: interview_turns.criterion_id > rubric_criteria.id
+
+Ref: grading_runs.session_id > interview_sessions.id
+Ref: grading_runs.rubric_id > rubrics.id
+
+Ref: criterion_scores.grading_run_id > grading_runs.id [delete: cascade]
+Ref: criterion_scores.criterion_id > rubric_criteria.id
+
+Ref: run_highlights.grading_run_id > grading_runs.id [delete: cascade]
+Ref: run_highlights.criterion_score_id > criterion_scores.id [delete: cascade]
+
+Ref: evidence.criterion_score_id > criterion_scores.id [delete: cascade]
+Ref: evidence.turn_id > interview_turns.id
+Ref: evidence.document_chunk_id > document_chunks.id
+
+Ref: review_decisions.application_id > applications.id
+Ref: review_decisions.grading_run_id > grading_runs.id
+Ref: review_decisions.reviewer_user_id > users.id
+
+Ref: audit_log.actor_user_id > users.id [delete: set null]
+
+Ref: assistant_conversations.recruiter_user_id > users.id
+Ref: assistant_conversations.job_id > jobs.id
+Ref: assistant_messages.conversation_id > assistant_conversations.id [delete: cascade]
+
+// ----------------------------------------------------------- groups ----
+// The four reading views from erd.md.
+
+TableGroup identity_jobs_rubrics [note: 'What a recruiter sets up'] {
+  users
+  jobs
+  rubrics
+  rubric_criteria
+}
+
+TableGroup documents_retrieval [note: 'The RAG corpus'] {
+  documents
+  document_chunks
+}
+
+TableGroup interview_grading [note: 'The hot path'] {
+  applications
+  interview_invites
+  interview_sessions
+  interview_turns
+  grading_runs
+  criterion_scores
+  run_highlights
+  evidence
+}
+
+TableGroup decisions_audit [note: 'The human gate'] {
+  review_decisions
+  audit_log
+  assistant_conversations
+  assistant_messages
+}
