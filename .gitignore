@@ -42,3 +42,13 @@ htmlcov/
 .idea/
 .vscode/*
 !.vscode/extensions.json
+
+# Personal notes (not part of the deliverable)
+/notes/
+
+# Structurizr viewer artefacts (generated from workspace.dsl)
+docs/architecture/diagrams/structurizr/workspace.json
+docs/architecture/diagrams/structurizr/.structurizr/
+
+# Claude Code local settings (machine-specific)
+.claude/settings.local.json
