@@ -87,7 +87,7 @@ workspace "AI Hiring Platform" "Voice-first first-round screening that produces 
         spa -> nginx "JSON requests; audio frames" "HTTPS + WSS"
         nginx -> api "Proxies /api and /ws" "proxy_pass"
 
-        api -> pg "Reads and writes domain tables" "SQL / asyncpg"
+        api -> pg "Reads and writes domain tables" "SQL / psycopg"
         api -> redis "Enqueues jobs, takes session locks and gateway slots" "RESP"
         api -> minio "Issues presigned PUT and GET" "S3 API"
         api -> zehn "Audio chunks while the candidate speaks; turn prompts with the reply streamed back; one sentence at a time for synthesis; query embeddings and reranking" "HTTPS, SSE"
@@ -144,7 +144,7 @@ workspace "AI Hiring Platform" "Voice-first first-round screening that produces 
         retr -> repos "Hybrid search query"
         ckpt -> repos "Checkpoint rows"
 
-        repos -> pg "Transaction boundary" "SQL / asyncpg"
+        repos -> pg "Transaction boundary" "SQL / psycopg"
         asto -> minio "Presigned PUT and GET" "S3 API"
         allm -> agw "Takes an llm slot, streams the completion"
         astt -> agw "Takes an stt slot, uploads the chunk"

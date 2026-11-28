@@ -30,9 +30,20 @@ migration needs, no object storage, no queue, no adapters.
 
 ### What goes into `pyproject.toml`
 
-Only the tooling that is missing. The runtime deps you already have —
-`fastapi[standard]`, `sqlalchemy`, `asyncpg`, `alembic`, `pydantic-settings` —
-are exactly right for this phase.
+Only the tooling that is missing, plus two fixes made on 2026-11-28. The
+runtime deps — `fastapi[standard]`, `sqlalchemy[asyncio]`, `psycopg[binary]`,
+`alembic`, `pydantic-settings` — are right for this phase.
+
+- **`asyncpg` was replaced by `psycopg[binary]`** ([stack.md](stack.md) §3).
+  The LangGraph checkpointer runs only on psycopg3, and swapping before the
+  first migration cost a dependency, the URL scheme the settings enforce
+  (`postgresql+psycopg://`) and the `.env` line. `psycopg-pool` arrives later,
+  with the checkpointer.
+- **`sqlalchemy` became `sqlalchemy[asyncio]`.** SQLAlchemy 2.1 no longer
+  installs `greenlet` by default, and without it `create_async_engine` fails
+  at import with `ImportError`, whatever the driver. A live connection test
+  found it; with the old dependency list the async engine could never have
+  started.
 
 Add `pytest`, `pytest-asyncio` and `ruff` to the dev group. That is it. No
 `redis`, no `boto3`, no `pyjwt`, no `argon2` — nothing in phase 1 can use them,
@@ -115,7 +126,7 @@ connects during test collection and during `alembic` runs.
 2. **`migrations/env.py`:** URL from `get_settings()`; `import app.db.models` so
    `Base.metadata` is populated; `target_metadata = Base.metadata`;
    `async_engine_from_config` with `connection.run_sync(...)` because the driver
-   is asyncpg; `compare_type=True` and `compare_server_default=True`.
+   is psycopg in async mode; `compare_type=True` and `compare_server_default=True`.
 3. **Migration 0001 — extensions only**, hand-written:
    `CREATE EXTENSION IF NOT EXISTS citext;` and `... vector;`. `citext` is for
    `users.email` in phase 2, `vector` for `document_chunks.embedding` in phase 5.
