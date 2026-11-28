@@ -16,6 +16,9 @@ Use `0000-template.md`. Keep each one to a page.
 | --- | --- | --- |
 | [0001](0001-sqlalchemy-models-and-separate-pydantic-schemas.md) | SQLAlchemy models with separate Pydantic schemas, not SQLModel | accepted |
 | [0010](0010-structurizr-dsl-and-dbml-for-diagrams.md) | Structurizr DSL for the C4 model, DBML for the schema | accepted |
+| [0011](0011-hosted-stt-and-tts-instead-of-local-inference.md) | Hosted STT and TTS, not local speech inference; only VAD stays local | accepted; its streaming assumption amended by 0012 |
+| [0012](0012-zehnmind-gateway-with-pause-chunked-stt-and-sentence-tts.md) | Zehnmind gateway for every AI call; pause-chunked STT and sentence-level TTS | accepted |
+| [0013](0013-hosted-embeddings-and-reranking.md) | Hosted embeddings (BGE-M3) and reranking (Qwen3-Reranker-4B), not local ONNX models | accepted |
 
 Numbers are identifiers, not an order of events: 0002-0009 are reserved below
 for decisions already scoped, so a decision taken ahead of them takes the next
@@ -37,21 +40,32 @@ written before the design review; the rest name what they are waiting for.
 | 0006 | Vector store: pgvector vs a dedicated vector database | Corpus size argument is in [../../requirements/domain-study.md](../../requirements/domain-study.md) §5 |
 | 0007 | Job queue: ARQ vs Celery vs Taskiq | Memory budget drives it |
 | 0008 | Static frontend delivery: Nginx vs FastAPI | Short; `docs_url` and the candidate-facing surface decide it |
-| 0009 | Interview language support: what is promised per language | Needs the WER numbers to be final, but the framing is already decided |
+| 0009 | Interview language support: what is promised per language | Needs the WER numbers on real speech to be final, but the framing is decided. `Q-05` was answered on 2026-11-27: **Uzbek is the primary demo language**, because the gateway's voices are all Uzbek and only its Uzbek transcripts are punctuated ([0012](0012-zehnmind-gateway-with-pause-chunked-stt-and-sentence-tts.md)). English and Russian are offered by voice only as far as their measurement allows |
 
-**Blocked on measurement** (measurable without API keys — see
+**Blocked on measurement** (see
 [../../requirements/open-questions.md](../../requirements/open-questions.md) §4)
 
-- STT strategy: utterance-level (VAD-segmented) vs streaming. _Gated on the
-  latency spike._
-- TTS engine and streaming granularity, including whether Uzbek is spoken at all.
 - Chunking strategy for CVs, job specs and reference docs. _Gated on Recall@k._
+- End-of-turn window, chunk pause and minimum chunk length
+  ([0012](0012-zehnmind-gateway-with-pause-chunked-stt-and-sentence-tts.md)).
+  _Gated on the latency spike, which the key now unblocks._
 
-**Blocked on API keys**
+Retired by [0011](0011-hosted-stt-and-tts-instead-of-local-inference.md) and
+[0012](0012-zehnmind-gateway-with-pause-chunked-stt-and-sentence-tts.md): the
+TTS engine choice (it is the provider's voice catalogue now, not a local engine
+comparison) and the utterance-level-vs-streaming STT question. 0011 answered it
+"streaming" on the assumption that the provider would stream; the provider
+does not, and 0012 answers it "pause-chunked upload" instead.
 
-- LLM provider and model: hosted API behind a provider interface — which one,
-  what it costs per interview, and whether per-criterion independent scoring is
-  affordable.
+**Blocked on the provider's answers** — the provider was named on 2026-11-27
+([0012](0012-zehnmind-gateway-with-pause-chunked-stt-and-sentence-tts.md)), and
+its guide leaves four things unstated (`Q-16`)
+
+- Per-interview cost, and whether per-criterion independent scoring is
+  affordable. The model is chosen (`glm-5.3-flash`); the pricing is not known.
+- Data terms: retention, training-on-data and residency for candidate audio and
+  CV text (`Q-08`). This one gates recording a real person at all, not just an
+  ADR.
 
 **Settled without an ADR**
 

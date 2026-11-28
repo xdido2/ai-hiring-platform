@@ -25,7 +25,7 @@ Applied in order; each row below names which rung it lands on.
 
 | Rung | Meaning | Candidate experience |
 | --- | --- | --- |
-| **R1 retry** | Transient, retried inside the turn | A brief pause, possibly a filler acknowledgement |
+| **R1 retry** | Transient, retried inside the turn | A brief pause, possibly an acknowledgement clip |
 | **R2 degrade** | A capability is lost, the interview continues | Told once, plainly: e.g. "I'll continue in text" |
 | **R3 repair** | The turn is salvaged by asking again | A rephrase or a repeat request |
 | **R4 end cleanly** | Interview ends early, properly closed, with a reason | Wrap-up, what happens next, no blame |
@@ -51,7 +51,7 @@ Applied in order; each row below names which rung it lands on.
 | EC-B-01 | Silence after a question | Wait the configured window, then one prompt ("take your time, or say you'd like to move on"), then a rephrase, then move on marking the criterion `not_assessed` | R3 | `system` turn per nudge; criterion left unassessed |
 | EC-B-02 | Answer is a single word or clearly non-responsive | One follow-up that names what is missing; then move on | R3 | Follow-up counted against the per-criterion cap |
 | EC-B-03 | Answer runs far past the turn budget | A soft interrupt at the configured ceiling, politely, at a sentence boundary where possible | R3 | Turn stored in full; truncation flagged |
-| EC-B-04 | Candidate talks over the interviewer (barge-in) | Playback stops within 300 ms; the interviewer utterance is stored as truncated with what was actually spoken, never the full intended text | R1 | Truncated interviewer turn + candidate turn |
+| EC-B-04 | Candidate talks over the interviewer (barge-in) | Playback stops within 300 ms; the queued sentences, the TTS requests in flight and the LLM stream are cancelled with it, so the interrupted reply stops spending tokens as well as sound (ADR-0012); the interviewer utterance is stored as truncated with what was actually spoken, never the full intended text | R1 | Truncated interviewer turn + candidate turn |
 | EC-B-05 | Candidate asks the interviewer to repeat or rephrase | Supported as a first-class intent; a repeat does not consume a turn from the budget | R1 | `system` turn marking the repeat |
 | EC-B-06 | Candidate answers in a different language than the job's configured one | Interviewer notes the language once and continues in the configured language; the answer is still transcribed and quoted as spoken | R2 | Language mismatch flagged on the turn |
 | EC-B-07 | Candidate asks what the rubric is, what score they have, or who else applied | Refused plainly and without evasiveness; it is not a scoring event | R1 | Nothing on the scorecard |
@@ -79,20 +79,33 @@ Applied in order; each row below names which rung it lands on.
 
 ## 4. AI service failures — `EC-S`
 
-The three providers (STT, LLM, TTS) fail differently and must not share one
-error path.
+STT, LLM and TTS fail differently and must not share one error path. Since
+[ADR-0011](../architecture/decisions/0011-hosted-stt-and-tts-instead-of-local-inference.md)
+all three are hosted, so this section is no longer "the AI might misbehave" — it
+is the failure surface of network dependencies inside a live human
+conversation, and it is the part of the design that hosted speech made larger.
+
+Since [ADR-0012](../architecture/decisions/0012-zehnmind-gateway-with-pause-chunked-stt-and-sentence-tts.md) all three sit behind **one gateway**, which changes the shape of the
+worst case: their failures are now correlated. A gateway outage takes STT, the
+LLM and TTS down together, so "degrade to text mode" (`EC-S-07`) does not help
+when the LLM is down too — the fixed rubric fallback questions (`EC-S-04`) are
+what keep an interview moving without any model. And because the STT takes
+pause-bounded chunks rather than a stream, its failures are per chunk, not per
+connection (`EC-S-11`).
 
 | ID | Situation | Required behaviour | Rung | Persisted effect |
 | --- | --- | --- | --- | --- |
 | EC-S-01 | STT returns empty text for a clearly non-silent segment | One retry; then ask the candidate to repeat; never store an empty transcript as an answer | R1→R3 | Turn marked unintelligible |
 | EC-S-02 | STT returns obvious garbage (wrong language, repetition loops) | Low-confidence output triggers a repeat request rather than a follow-up question about nonsense | R3 | Confidence stored on the turn |
-| EC-S-03 | STT is slow past the turn budget | A filler acknowledgement covers the wait; past a hard ceiling, the turn is salvaged with a repeat request | R1→R3 | Stage timing recorded |
+| EC-S-03 | STT is slow past the turn budget | An acknowledgement clip, pre-synthesized per voice at session start, covers the wait at no turn-time cost; past a hard ceiling, the turn is salvaged with a repeat request. The tail chunk is the only STT call on the critical path, so slowness there is what this row is about (ADR-0012) | R1→R3 | Stage timing recorded |
 | EC-S-04 | LLM call times out or errors | Bounded retry with backoff; then a fixed fallback question from the rubric so the interview continues without the model | R1→R2 | Fallback flagged on the turn |
 | EC-S-05 | LLM returns malformed or schema-invalid output | Rejected and re-asked once; then the fallback question. Unparseable output never reaches the candidate | R1→R2 | Flagged |
-| EC-S-06 | LLM rate limit or quota exhausted | Treated as a capacity failure, not a bug: the interview ends cleanly with a re-invite, and the recruiter is notified | R4 | `error` end reason with the cause |
-| EC-S-07 | TTS fails or is slow | Retry once, then deliver the question as text in the room while the voice path recovers | R1→R2 | Mode degradation flagged |
+| EC-S-06 | **Any** provider rate limit or quota exhausted | Slots are rationed in our code before the gateway has to refuse: a Redis limiter per pool (`stt`, `tts`, `llm`) keeps calls within 4 concurrent per service, live turns first, then the assistant, then the worker (ADR-0012). A `429` that still arrives is honoured by its `Retry-After` while that fits the turn budget; past it, it is treated as a capacity failure, not a bug: the interview ends cleanly with a re-invite, and the recruiter is notified. The admission cap (`EC-C-01`) exists partly to make this rare | R1→R4 | `error` end reason with the cause |
+| EC-S-07 | TTS fails or is slow | TTS is per sentence, so the failed sentence is retried once; then it and the rest of the reply are delivered as text in the room while the voice path recovers | R1→R2 | Mode degradation flagged |
 | EC-S-08 | Provider returns a refusal or safety block on ordinary interview content | Logged with the prompt version; falls back as `EC-S-04`. Recurrence is a prompt bug to fix, not a candidate problem | R2 | Flagged for review |
 | EC-S-09 | Provider is up but returns wrong-language audio or text | Language of the response is validated against the job's configured language before playback | R1 | Flagged |
+| EC-S-10 | The gateway key is missing, rejected or revoked (`401`), lacks a scope (`403`), or the spend ceiling is already reached, **at session start** | Fail before the slot is reserved and before the invite is consumed: the candidate gets "not available right now" and keeps a working link. Checked at startup too, with a cheap real call rather than the gateway's `available` flag, which reads `false` for a working LLM (ADR-0012), so a misconfigured deploy does not discover this through a candidate | R4 | No session row; nothing consumed |
+| EC-S-11 | A chunk upload to STT fails mid-turn while the candidate's socket is fine | Retry that chunk once; the rest of the turn keeps uploading, because chunks are independent requests. If the retry fails too, the turn transcript is joined with the gap marked, and a gap long enough to matter is salvaged by a repeat request rather than by ending the interview. The candidate's socket outliving a provider call is the normal case, not the exception | R1→R3 | Turn flagged with the gap; stage timing recorded |
 
 ## 5. Capacity, concurrency and idempotency — `EC-C`
 
@@ -155,10 +168,14 @@ and they are the ones to defend.
    checksum, prompt version) — a key over the session alone would wrongly
    collapse a legitimate re-grade after a transcript correction.
 
-5. **`EC-C-01` capacity.** One or two concurrent interviews on this host makes
-   admission control a product feature with a candidate-visible message, not an
-   ops afterthought. Refusing *before* a session row exists is what keeps the
-   invite reusable.
+5. **`EC-C-01` capacity.** A low concurrent-interview cap makes admission
+   control a product feature with a candidate-visible message, not an ops
+   afterthought. Refusing *before* a session row exists is what keeps the invite
+   reusable. The cap's justification changed on 2026-11-27 — it was local model
+   memory, it is now the gateway's 4 concurrent calls per service per project
+   and the spend ceiling (ADR-0011, ADR-0012) — and the mechanism did not,
+   which is the useful part: a cap derived from one constraint survived the
+   constraint being replaced.
 
 ## 9. Coverage check against the brief
 

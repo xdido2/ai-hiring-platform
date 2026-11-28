@@ -29,9 +29,9 @@ flowchart TB
         OS[("Object storage<br/>audio, documents")]
         RD[("Redis<br/>locks, queue")]
     end
-    subgraph Z5["Zone 5 — third party"]
-        LLM["LLM provider"]
-        STT["STT / TTS"]
+    subgraph Z5["Zone 5 — third party: Zehnmind AI gateway, one key"]
+        GW["LLM, STT, TTS, embeddings, reranking<br/>prompts, transcripts, question text,<br/>CV and document text,<br/><b>raw candidate audio</b>"]
+        UNUSED["face, speaker profiles, voice cloning<br/>reachable by the key, never called"]
     end
 
     CB -->|"invite → session credential"| PX
@@ -44,9 +44,9 @@ flowchart TB
     WK --> PG
     WK --> OS
     WK --> RD
-    API --> STT
-    WK --> LLM
-    WK --> STT
+    API --> GW
+    WK --> GW
+    GW ~~~ UNUSED
 ```
 
 Five boundary rules, one per crossing that matters:
@@ -63,6 +63,24 @@ Five boundary rules, one per crossing that matters:
 4. **Z3 → Z5.** Third-party providers receive interview content, which is PII.
    What is sent is minimized, logged with content redacted, and never includes
    keys or internal identifiers that are not needed (`NFR-10`).
+
+   **Widened on 2026-11-27.** With hosted STT
+   ([ADR-0011](../architecture/decisions/0011-hosted-stt-and-tts-instead-of-local-inference.md))
+   this crossing carries **raw candidate audio**, not just text. Voice is the
+   highest-sensitivity item in §6, so the strongest statement the old design
+   could make — "audio never leaves the host" — is gone, and what replaces it is
+   weaker and contractual: minimization, a named processor, consent that says so
+   (`FR-C-07`), and data terms that have to be read before a real person is
+   recorded (`Q-08`, `Q-02`). This is the one place where the hosted-speech
+   decision made the security posture worse rather than better, and it should be
+   presented that way rather than as a footnote.
+
+   **One counterparty since the same afternoon.** Every AI call goes to one
+   gateway, Zehnmind ([ADR-0012](../architecture/decisions/0012-zehnmind-gateway-with-pause-chunked-stt-and-sentence-tts.md)), so this crossing has one processor to name in the
+   consent text and one set of data terms to read. It also carries more than it
+   did: with hosted embeddings ([ADR-0013](../architecture/decisions/0013-hosted-embeddings-and-reranking.md)) whole CVs and reference documents cross
+   it to be embedded, not just the chunks that reach a prompt. More data under
+   the same terms, not a new processor.
 5. **Candidate and recruiter paths do not share a router.** Separate routers
    with separate router-level guards, so a shared handler cannot be reached by
    both with a role check somewhere inside it (`FR-A-03`).
@@ -167,7 +185,7 @@ is what makes the attack fail; `Test` names the check that proves it.
 | SEC-22 | Steal provider API keys | Keys in the repo, in logs, in a traceback, in an error returned to a client | Keys from environment only, never defaulted in code; redaction in logs and traces; a handler never echoes configuration (`NFR-10`) | review + history grep |
 | SEC-23 | Brute-force recruiter login | Credential stuffing | Rate limits at the proxy and per account; argon2id; generic failure messages | integration |
 | SEC-24 | Abuse the public application endpoint | Automated mass submissions | Per-IP and per-job rate limits, upload caps; the endpoint creates rows but consumes no AI budget | integration |
-| SEC-25 | Run up provider spend | Many sessions, long answers, repeated grading | Concurrency cap, per-interview spend ceiling (`NFR-19`), grading idempotency (`FR-E-02`) | integration |
+| SEC-25 | Run up provider spend | Many sessions, long answers, repeated grading | Concurrency cap, the per-pool gateway slot limiter (ADR-0012), per-interview spend ceiling (`NFR-19`), grading idempotency (`FR-E-02`) | integration |
 | SEC-26 | Tamper with history to hide a decision | Update or delete audit rows | Append-only audit; no endpoint updates or deletes an entry (`FR-F-05`) | review |
 
 ## 4. Invite tokens
@@ -235,7 +253,8 @@ itself is the same model being attacked.
 | Transcript | Postgres | High | With the application |
 | Scores, rationales, evidence | Postgres | High — affects a person's outcome | Retained for audit; see `Q-07` |
 | Review decisions, audit log | Postgres | Medium, but append-only | Longest retention; tombstoned on deletion, naming no personal data |
-| Content sent to providers | Third party | High, outside our control | Per provider policy — `Q-08` asks which providers and under what terms |
+| Text sent to the gateway: prompts, transcripts, question text, and whole CVs and reference documents for embedding (ADR-0013) | Third party (Zehnmind) | High, outside our control | Per provider policy — not stated in its guide; `Q-08` asks |
+| **Audio sent to the gateway's STT** | Third party (Zehnmind) | **Highest** — the biometric-adjacent item, now leaving our zone (ADR-0011) | Per provider policy. Retention, training-on-data and residency are `Q-08` and they gate `Q-02` |
 
 Rules that follow:
 
@@ -245,21 +264,41 @@ Rules that follow:
 - **Voice recordings get the strictest handling** in the system: no public URL,
   no permanent URL, access audited (`FR-F-04`).
 - **Provider minimization.** Transcript text is necessary for grading; the
-  candidate's name, email and application id are not, and are not sent.
+  candidate's name, email and application id are not, and are not sent. Audio is
+  necessary for transcription and for nothing else: it goes to the gateway's
+  STT endpoint and is never put into an LLM prompt, because `NFR-13` requires
+  grading input to be text only. The STT `prompt` field carries job and rubric
+  vocabulary and the previous chunk's last sentence — never a name, an email or
+  a recruiter note (ADR-0012).
+- **Capabilities the key reaches but the product never calls stay uncalled.**
+  The gateway offers face recognition and liveness (`zehn-face`), diarization
+  with stored speaker profiles, and voice cloning. Face embeddings and
+  voiceprints are biometric data with their own consent and fairness questions,
+  and none of them solves a problem this product has: speakers are labelled by
+  the protocol, and the interviewer uses a built-in voice (ADR-0012).
 - **Logs carry identifiers, not content.** Session and turn ids, never
   transcript text (`NFR-10`).
 
 ## 7. Keys and secrets
 
-Relevant now, because provider keys are arriving: the handling rules are
-written before the keys exist, not after the first one leaks.
+Relevant now: the key arrived on 2026-11-27, and the handling rules were
+written before it did, not after the first leak. It is **one key**,
+`ZEHN_API_KEY`, a project key (`zm_prj_…`) that reaches every capability of the
+gateway ([ADR-0012](../architecture/decisions/0012-zehnmind-gateway-with-pause-chunked-stt-and-sentence-tts.md)). The pack had expected three, one per provider; one key is
+simpler to hold and worse to lose. A leak exposes not only the five
+capabilities this product uses but also face recognition and voice cloning,
+which it never uses. So least privilege here means asking the provider for a
+key scoped without them (`Q-16`). A missing, rejected or under-scoped key is a
+candidate-visible failure (`EC-S-10`), not a stack trace.
 
 | Rule | Consequence if broken |
 | --- | --- |
 | Keys live only in the environment; `.env` is git-ignored and `.env.example` holds placeholders | A key in history is a key to rotate and a repo to rewrite |
 | No key has a default value in code | A missing key must fail at startup, not silently fall back to someone's personal account |
 | Keys are never logged, echoed in errors, or included in traces | Tracebacks reach clients more often than anyone expects |
-| One key per provider per environment, rotatable without a code change | A shared key cannot be revoked without taking everything down |
+| The key is server-side only: the API and the worker read it, the SPA and the browser never see it, and it is never pasted into a chat or an AI assistant — the provider's guide states the same rules | A key in a web page is a key anyone can read |
+| One key per environment, rotatable without a code change; a leak is reported to the provider at once, who revokes and reissues it | One key reaches every capability, so a leak cannot be contained by revoking one service |
+| A key scoped to the capabilities the product calls, once the provider can issue one (`Q-16`) | A leaked full-scope key reaches face recognition and voice cloning |
 | Spend ceiling configured per environment (`NFR-19`) | A loop with a provider call is a bill |
 | The test suite runs with no keys present (`FR-H-04`) | Tests that need keys are tests that stop running |
 

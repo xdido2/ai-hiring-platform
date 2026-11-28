@@ -109,11 +109,17 @@ sanitation step has somewhere to record what it removed. A naming convention in
 the code cannot be queried, tested or audited.
 
 **Why `embedding` is nullable and `embedding_version` exists.** Chunking is
-cheap and deterministic; embedding is the expensive part on an 8 GB host.
-Splitting them lets ingestion commit chunks and enqueue embedding separately,
-and lets a model change re-embed by version instead of by re-uploading the
-corpus. See [constraints.md](../constraints.md) on why the embedding model must
-be multilingual from day one — this column is what makes a wrong choice
+local and deterministic; embedding is a network call to the gateway's BGE-M3
+(`zehn-embed`, 1024 dimensions,
+[ADR-0013](../decisions/0013-hosted-embeddings-and-reranking.md)) that can fail
+or wait for a slot. Splitting them lets ingestion commit chunks and enqueue
+embedding separately, survives a gateway outage without losing the upload, and
+lets a model change re-embed by version instead of by re-uploading the corpus.
+`embedding_model` is stored as `provider:model`, because the vendor can change
+the model behind a stable name; the drift canary in ADR-0013 is a committed
+fixture rather than a table, and a tripped canary bumps `embedding_version`.
+See [constraints.md](../constraints.md) on why the embedding model must be
+multilingual from day one — this column is what makes a wrong choice
 recoverable rather than fatal.
 
 ---
@@ -175,6 +181,15 @@ re-locates each quote in the stored transcript and records whether it matched
 exactly, matched fuzzily, or did not match. An `unverified` quote is a
 hallucinated one, and the scorecard must be able to say so instead of displaying
 it as fact.
+
+Two details make that matching honest on this gateway
+([ADR-0012](../decisions/0012-zehnmind-gateway-with-pause-chunked-stt-and-sentence-tts.md)).
+Both sides go through `domain/text/normalize.py` first, because the STT writes
+Uzbek `ʻ` as ASCII `'` while the model mixes both forms, and an unnormalized
+match would mark a real quote `unverified`. And `evidence.start_ms`/`end_ms`
+come from `interview_turns.words`, the per-word timings the gateway returns on
+every chunk, so a clickable quote lands on the sentence rather than the start
+of the turn (`FR-G-03`).
 
 ---
 
@@ -323,11 +338,18 @@ The overall score renormalizes over assessed criteria only:
 as a zero — that would punish a candidate for the interviewer running out of
 turns.
 
-**Spend ceiling** — `NFR-19`. Token and cost counters exist on both
-`interview_sessions` and `grading_runs` so the ceiling is checked before the
-next provider call, not discovered afterwards. Not a CHECK: the limit is
-configuration, and the enforcement point is the graph node that decides whether
-to ask another question. The columns are what make the limit auditable.
+**Spend ceiling** — `NFR-19`. Counters exist on both `interview_sessions` and
+`grading_runs` so the ceiling is checked before the next provider call, not
+discovered afterwards. The session counts all three billing units the gateway
+uses ([ADR-0012](../decisions/0012-zehnmind-gateway-with-pause-chunked-stt-and-sentence-tts.md)):
+LLM tokens, `stt_billed_seconds` (summed from the gateway's `usage.seconds`,
+which rounds every chunk up to a whole second, so audio length would
+under-count) and `tts_characters` (counted by us, since TTS reports no usage).
+`provider_cost_usd` prices them from configuration; the prices themselves are
+`Q-16`. Not a CHECK: the limit is configuration, and the enforcement point is
+the graph node that decides whether to ask another question. The columns are
+what make the limit auditable — and a ceiling that counted only the LLM would
+not satisfy the requirement.
 
 **Budgets and weights**
 ```

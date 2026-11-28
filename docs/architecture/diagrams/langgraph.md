@@ -139,7 +139,8 @@ the candidate already gave, which is worse than going one turn over.
 
 ### Barge-in is not a node
 
-It is a transport event. The WS layer cancels the TTS stream and calls
+It is a transport event. `services/voice_pipeline` cancels the playback queue,
+the TTS requests in flight and the LLM stream, and calls
 `mark_interrupted(turn_id, truncated_at_ms)`; the session service rewrites the
 last interviewer message in graph state to the text that was actually played.
 The graph never learns that an interruption happened — it only ever sees the
@@ -253,10 +254,13 @@ rubric or N parallel calls:
   retry unit. A parse failure on criterion eight re-runs all eight and can
   change the first seven, which destroys the consistency number the evaluation
   report has to publish.
-- **Against parallel fan-out:** eight concurrent LLM calls on an 8 GB host with
-  a bounded provider rate limit buys wall-clock time nobody is waiting for —
-  grading is async by definition — and costs the per-criterion checkpoint that
-  makes a crash cheap. Sequential with `criteria_queue` shrinking means a worker
+- **Against parallel fan-out:** the gateway allows 4 concurrent calls per
+  service for the whole project, and live interviews draw from the same `llm`
+  pool ([ADR-0012](../decisions/0012-zehnmind-gateway-with-pause-chunked-stt-and-sentence-tts.md)).
+  Eight parallel grading calls would either queue behind each other anyway or
+  take slots a live turn needs, to buy wall-clock time nobody is waiting for —
+  grading is async by definition — and they would cost the per-criterion
+  checkpoint that makes a crash cheap. Sequential with `criteria_queue` shrinking means a worker
   killed after criterion five resumes at criterion six.
 
 The cost is honest: grading a rubric takes as long as the sum of its calls.
@@ -270,6 +274,10 @@ score is therefore recorded.
 
 This does not make a hosted LLM bit-for-bit reproducible — it is not, across
 provider-side model updates, and claiming otherwise on a defense would be wrong.
+`llm_model` records the model the response names, not the alias that was
+requested: the gateway serves `glm-5.3-flash` as `glm-5.2-private`
+([ADR-0012](../decisions/0012-zehnmind-gateway-with-pause-chunked-stt-and-sentence-tts.md)),
+so a swap behind the name at least shows up in the data.
 What it makes possible is the measurement the brief actually asks for: run the
 same transcript N times and report the variance in scores and quote citations.
 The graded property is a *measured* consistency number with every variable

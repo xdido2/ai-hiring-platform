@@ -19,7 +19,7 @@ the test suite both point back to.
 | [interview-edge-cases.md](interview-edge-cases.md) | Everything that can go wrong during a live interview, and the required behaviour for each | written, pending review |
 | [fairness-risks.md](fairness-risks.md) | How this product could score someone unfairly, what stops it, and what it cannot fix | written, pending review |
 | [security-boundaries.md](security-boundaries.md) | Trust zones, the RBAC matrix, the attack catalogue, prompt-injection containment, PII and key handling | written, pending review |
-| [open-questions.md](open-questions.md) | What needs a decision from outside the project, what is blocked on API keys, what is blocked on measurement | written, pending review |
+| [open-questions.md](open-questions.md) | What needs a decision from outside the project, what is blocked on the provider's answers, what is blocked on measurement | written, pending review |
 
 ## Honest note on the order of work
 
@@ -54,22 +54,34 @@ measurement, or a demonstrated screen.
 
 ## The approval gate
 
-Implementation is blocked until this pack and the design pack are approved, and
-until provider API keys are issued. The sequencing that follows from that:
+Implementation is blocked until this pack and the design pack are approved. The
+provider key, the other blocker, arrived on 2026-11-27. The sequencing that
+follows from that:
 
 1. **Now → review.** Phase 1 pack, the remaining ADRs, and consistency between
    the requirements and the diagrams.
 2. **Review.** Requirements, diagrams and trade-off rationale presented
    together. The questions expected are collected in
    [open-questions.md](open-questions.md).
-3. **After approval + keys.** Phase 3 begins at slice S1 of
+3. **After approval.** Phase 3 begins at slice S1 of
    [../architecture/workflow.md](../architecture/workflow.md). Nothing in the
    backlog starts earlier.
 
-What can be measured without keys is being measured anyway — the local half of
-the voice latency spike (VAD, STT, TTS) needs no provider account, and two ADRs
-are gated on its numbers. See
-[../architecture/spike-voice-latency.md](../architecture/spike-voice-latency.md).
+**Keys were confirmed on 2026-11-27** for LLM, STT and TTS, which is a
+decision, not a measurement, and it moved the design: speech no longer runs on
+this host
+([ADR-0011](../architecture/decisions/0011-hosted-stt-and-tts-instead-of-local-inference.md)).
+The provider was named and measured the same day: one gateway, **Zehnmind**,
+for every AI call, with no streaming STT or TTS. The voice path became
+pause-chunked STT and sentence-level TTS ([ADR-0012](../architecture/decisions/0012-zehnmind-gateway-with-pause-chunked-stt-and-sentence-tts.md)), the embedder and the reranker
+went hosted too ([ADR-0013](../architecture/decisions/0013-hosted-embeddings-and-reranking.md)), and Uzbek became the primary demo language (`Q-05`).
+What the provider's guide leaves unstated — rate limit, pricing, context window,
+a scoped key — is `Q-16`; its data terms are still `Q-08`.
+
+What can be measured now, before approval: the voice latency spike
+([../architecture/spike-voice-latency.md](../architecture/spike-voice-latency.md)),
+which the key unblocked, and the retrieval numbers — Recall@k across chunking
+variants, with and without reranking — which need only the eval corpus.
 
 ## Reading path for a reviewer, 20 minutes
 

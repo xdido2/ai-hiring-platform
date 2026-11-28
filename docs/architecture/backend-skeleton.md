@@ -42,8 +42,12 @@ your editor will keep pointing at the wrong interpreter.
 
 A `pydantic-settings` class, one instance, cached. Everything the stack needs to
 be told: database URL, Redis URL, MinIO endpoint and bucket names, JWT secret
-and lifetime, allowed CORS origins, model paths, the concurrent-interview cap,
-the LLM provider name and key.
+and lifetime, allowed CORS origins, the concurrent-interview cap, and the AI
+gateway: its base URL, its one project key (`ZEHN_API_KEY`, held as a secret),
+the five model ids and the slot limits per pool
+([ADR-0012](decisions/0012-zehnmind-gateway-with-pause-chunked-stt-and-sentence-tts.md)).
+Docker Compose does not read a shell profile, so the key reaches the API and
+worker containers only through their `environment`; the frontend never sees it.
 
 Two rules that pay off later:
 
@@ -51,7 +55,7 @@ Two rules that pay off later:
   run ends up talking to your dev database. Required fields with no default
   fail loudly at startup instead.
 - A `provider` field per adapter (`llm_provider`, `stt_provider`, …) whose value
-  selects the real implementation or the fake. This is the switch the test suite
+  selects the real implementation (`zehn`) or the fake. This is the switch the test suite
   flips, and the reason tests cost nothing to run.
 
 ## `main.py` — the API entrypoint
@@ -65,8 +69,17 @@ Inside the factory, in this order:
 1. **`lifespan`** — an async context manager. On startup: create the SQLAlchemy
    engine and session factory, the Redis pool, the storage client, and the
    adapter registry built from settings. Hand them to `app.state`. On shutdown:
-   close all of it. Nothing that loads a speech model belongs here — that is
-   the speech process. Use `lifespan=`, not the removed `on_event` hooks.
+   close all of it. Use `lifespan=`, not the removed `on_event` hooks.
+
+   One model does belong here, and exactly one: **Silero VAD**, loaded once at
+   startup ([ADR-0011](decisions/0011-hosted-stt-and-tts-instead-of-local-inference.md)).
+   STT, TTS, the LLM, embeddings and reranking are all gateway calls
+   ([ADR-0012](decisions/0012-zehnmind-gateway-with-pause-chunked-stt-and-sentence-tts.md),
+   [ADR-0013](decisions/0013-hosted-embeddings-and-reranking.md)), so if
+   anything in this process — or the worker — starts loading weights, something
+   has gone wrong. What `lifespan` builds instead is **one shared HTTP client for
+   the gateway**, kept alive for the process, so the TLS handshake is paid at
+   startup and never inside a turn.
 2. **`max_body_size`** — an app-wide byte limit, raised only on the document
    upload route. CV upload is an unauthenticated-adjacent surface; an unbounded
    body on an 8 GB machine is a one-request outage. Enforced on received bytes,

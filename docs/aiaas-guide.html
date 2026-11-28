@@ -1,0 +1,671 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>zehn/api guide</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #0b0b0c;
+    --raised: #1b1b1e;
+    --surface: #131315;
+    --line: rgba(237, 237, 237, 0.08);
+    --line-strong: rgba(237, 237, 237, 0.16);
+    --bar-line: #2e2e2e;
+    --text: #ededed;
+    --muted: #a1a1a1;
+    --text-2: #a3a3a8;
+    --text-3: #7f7f85;
+    --green: #7dbb77;
+    --green-soft: rgba(125, 187, 119, 0.12);
+    --green-line: rgba(125, 187, 119, 0.32);
+    --amber: #d9a85b;
+    --code: #b9d8b5;
+    --sans: "IBM Plex Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    --mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; background: var(--bg); }
+  body { display: flex; flex-direction: column; overflow: hidden; color: var(--text); font: 400 15px/1.6 var(--sans); -webkit-font-smoothing: antialiased; }
+
+  .bar { position: sticky; top: 0; z-index: 20; flex: 0 0 auto; display: flex; align-items: stretch; gap: 4px; height: 48px; padding: 0 12px; overflow-x: auto; background: var(--bg); border-bottom: 1px solid var(--bar-line); scrollbar-width: none; }
+  .bar::-webkit-scrollbar { display: none; }
+  .tab { position: relative; flex: 0 0 auto; display: flex; align-items: center; padding: 0 12px; border: 0; background: transparent; color: var(--muted); font: 400 14px/1 var(--sans); cursor: pointer; transition: color .15s; }
+  .tab::before { content: ""; position: absolute; inset: 8px 0; border-radius: 6px; background: transparent; transition: background-color .15s; z-index: -1; }
+  .tab:hover { color: var(--text); }
+  .tab:hover::before { background: var(--raised); }
+  .tab:focus-visible { outline: 2px solid var(--text); outline-offset: -6px; border-radius: 6px; }
+  .tab[aria-selected="true"] { color: var(--text); }
+  .tab[aria-selected="true"]::after { content: ""; position: absolute; left: 12px; right: 12px; bottom: -1px; height: 2px; background: var(--green); }
+
+  .panel { flex: 1 1 auto; min-height: 0; overflow-y: auto; background: var(--bg); }
+  .panel[hidden] { display: none; }
+  .panel:focus { outline: none; }
+
+  .wrap { max-width: 960px; margin: 0 auto; padding: 24px 16px 48px; }
+  header.masthead { margin: 0 0 4px; padding: 0 0 16px; border-bottom: 1px solid var(--line); }
+  h2 { margin: 28px 0 8px; font-size: 16px; line-height: 1.4; font-weight: 500; }
+  h2.title { margin: 0 0 4px; font-size: 20px; line-height: 1.35; letter-spacing: -0.01em; }
+  p { margin: 8px 0; }
+  strong { font-weight: 500; }
+  a { color: var(--green); text-underline-offset: 3px; }
+  code { font-family: var(--mono); font-size: 0.92em; color: var(--code); overflow-wrap: anywhere; }
+  pre { margin: 8px 0; padding: 12px 14px; overflow-x: auto; font: 400 13px/1.65 var(--mono); background: var(--surface); border: 1px solid var(--line); border-radius: 8px; }
+  pre code { font-size: inherit; color: var(--text); overflow-wrap: normal; }
+  .tok-s { color: var(--green); }
+  .tok-k { color: var(--amber); }
+  .tok-p { color: var(--text-2); }
+  table { width: 100%; margin: 8px 0; border-collapse: separate; border-spacing: 0; font-size: 14px; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  th, td { padding: 8px 12px; text-align: left; vertical-align: top; border-bottom: 1px solid var(--line); }
+  thead th { padding-top: 6px; padding-bottom: 6px; font-size: 12px; font-weight: 500; color: var(--text-3); background: var(--surface); }
+  tbody tr:last-child td { border-bottom: 0; }
+  td:first-child, th:first-child { white-space: nowrap; }
+  td:first-child code { overflow-wrap: normal; }
+  ul { margin: 8px 0; padding-left: 20px; }
+  li { margin: 4px 0; }
+  li::marker { color: var(--green); }
+  .steps { margin: 20px 0 0; padding: 0; list-style: none; }
+  .step { position: relative; margin: 0; padding: 0 0 24px 40px; }
+  .step::before { content: ""; position: absolute; left: 12px; top: 32px; bottom: 4px; width: 1px; background: var(--green-line); }
+  .step:last-child { padding-bottom: 0; }
+  .step:last-child::before { display: none; }
+  .step-num { position: absolute; left: 0; top: 0; display: grid; place-items: center; width: 24px; height: 24px; font: 500 12px/1 var(--mono); color: var(--green); background: var(--green-soft); border: 1px solid var(--green-line); border-radius: 6px; }
+  .step > h2 { margin: 0 0 4px; line-height: 24px; }
+  @media (max-width: 600px) {
+    .wrap { padding: 16px 12px 40px; }
+    .step { padding-left: 36px; }
+    td:first-child, th:first-child { white-space: normal; }
+  }
+</style>
+</head>
+<body>
+<nav class="bar" role="tablist" aria-label="Services">
+  <button class="tab" role="tab" type="button" id="tab-start" aria-controls="panel-start" aria-selected="false" data-panel="start">Start</button>
+  <button class="tab" role="tab" type="button" id="tab-stt" aria-controls="panel-stt" aria-selected="false" data-panel="stt">Speech to text</button>
+  <button class="tab" role="tab" type="button" id="tab-tts" aria-controls="panel-tts" aria-selected="false" data-panel="tts">Text to speech</button>
+  <button class="tab" role="tab" type="button" id="tab-llm" aria-controls="panel-llm" aria-selected="false" data-panel="llm">Language model</button>
+  <button class="tab" role="tab" type="button" id="tab-embed" aria-controls="panel-embed" aria-selected="false" data-panel="embed">Embeddings</button>
+  <button class="tab" role="tab" type="button" id="tab-rerank" aria-controls="panel-rerank" aria-selected="false" data-panel="rerank">Reranking</button>
+</nav>
+
+<main class="panel" role="tabpanel" id="panel-start" aria-labelledby="tab-start" tabindex="-1" hidden>
+<div class="wrap">
+
+<header class="masthead">
+  <h2 class="title">zehn/api</h2>
+</header>
+
+<ol class="steps">
+
+<li class="step">
+  <span class="step-num">1</span>
+  <h2>Store the key</h2>
+  <p>We give you a project key that starts with <code>zm_prj_</code>. It reaches every service in this guide. Keep it in an environment variable on your server:</p>
+<pre><code>export ZEHN_API_KEY=<span class="tok-s">"zm_prj_..."</span></code></pre>
+  <p>A <code>.env</code> file that holds it goes into <code>.gitignore</code>. Never put the key in a web page or a mobile app, where anyone can read it, never commit it, and never paste it into a chat or an AI assistant. If it leaks, tell us at once: we revoke it and give you a new one.</p>
+</li>
+
+<li class="step">
+  <span class="step-num">2</span>
+  <h2>Make a call</h2>
+<pre><code>curl <span class="tok-s">"https://api.zehnmind.com/v1/models"</span> \
+  -H <span class="tok-s">"Authorization: Bearer $ZEHN_API_KEY"</span></code></pre>
+  <p>The API follows the OpenAI format, so the OpenAI SDKs work once you change the base URL and the key:</p>
+<pre><code>import os
+from openai import OpenAI
+
+client = OpenAI(
+    <span class="tok-p">base_url</span>=<span class="tok-s">"https://api.zehnmind.com/v1"</span>,
+    <span class="tok-p">api_key</span>=os.environ[<span class="tok-s">"ZEHN_API_KEY"</span>],
+)
+print([model.id for model in client.models.list()])</code></pre>
+  <p>On each model, <code>metadata.kind</code> is <code>stt</code>, <code>tts</code>, <code>llm</code>, <code>embedding</code> or <code>rerank</code>, and <code>metadata.available</code> says whether it is up right now.</p>
+</li>
+
+<li class="step">
+  <span class="step-num">3</span>
+  <h2>Handle errors</h2>
+  <p>Every error has the same body:</p>
+<pre><code>{
+  <span class="tok-p">"error"</span>: {
+    <span class="tok-p">"message"</span>: <span class="tok-s">"Audio exceeds 52428800 bytes"</span>,
+    <span class="tok-p">"type"</span>: <span class="tok-s">"invalid_request_error"</span>,
+    <span class="tok-p">"param"</span>: <span class="tok-s">"file"</span>,
+    <span class="tok-p">"code"</span>: <span class="tok-s">"request_too_large"</span>
+  }
+}</code></pre>
+  <table>
+    <thead><tr><th>Status</th><th>What to do</th></tr></thead>
+    <tbody>
+    <tr><td><code>400</code></td><td>Fix the field named in <code>param</code>. Do not retry unchanged.</td></tr>
+    <tr><td><code>401</code></td><td>The key is missing, wrong or revoked; <code>code</code> says which.</td></tr>
+    <tr><td><code>403</code></td><td>The key lacks the scope named in the message. Ask us to add it.</td></tr>
+    <tr><td><code>404</code></td><td>The model, voice or route does not exist.</td></tr>
+    <tr><td><code>413</code></td><td>Send a smaller file or body.</td></tr>
+    <tr><td><code>429</code></td><td>Wait the seconds in the <code>Retry-After</code> header, then retry.</td></tr>
+    <tr><td><code>503</code>, <code>504</code></td><td>Retry after 1, 2 and 4 seconds, then stop and report it.</td></tr>
+    </tbody>
+  </table>
+  <p>When you report a problem, quote the <code>X-Request-Id</code> header of the response.</p>
+</li>
+
+<li class="step">
+  <span class="step-num">4</span>
+  <h2>Stay within the limits</h2>
+  <table>
+    <thead><tr><th>Limit</th><th>Value</th></tr></thead>
+    <tbody>
+    <tr><td>Requests per minute</td><td>Set on your key; the <code>429</code> message names it.</td></tr>
+    <tr><td>Calls at the same time</td><td>4 per service for your project, where the language model, embeddings and reranking count as one service. Queue the rest in your code.</td></tr>
+    <tr><td>Audio file</td><td>50 MB</td></tr>
+    <tr><td>Text to speak</td><td>4096 characters</td></tr>
+    <tr><td>JSON body</td><td>70 MB</td></tr>
+    </tbody>
+  </table>
+</li>
+
+<li class="step">
+  <span class="step-num">5</span>
+  <h2>Send only data you may share</h2>
+  <p>Use test recordings and texts, or ones whose owners agreed. Never send passwords, keys or other people's personal data. Recording a person's voice, cloning it or keeping a voiceprint of it needs that person's consent.</p>
+</li>
+
+<li class="step">
+  <span class="step-num">6</span>
+  <h2>Use JSON-RPC for realtime work</h2>
+  <p>Every service is also a JSON-RPC 2.0 method at <code>https://api.zehnmind.com/rpc</code>, one request or a batch per call. <code>wss://api.zehnmind.com/rpc/ws</code> keeps one session open, with the key in the <code>Authorization</code> header of the connection. <code>rpc.discover</code> lists every method with its parameters. Audio travels as base64.</p>
+<pre><code>curl <span class="tok-s">"https://api.zehnmind.com/rpc"</span> \
+  -H <span class="tok-s">"Authorization: Bearer $ZEHN_API_KEY"</span> \
+  -H <span class="tok-s">"Content-Type: application/json"</span> \
+  -d <span class="tok-s">'{"jsonrpc": "2.0", "id": 1, "method": "tts.list_voices", "params": {}}'</span></code></pre>
+  <table>
+    <thead><tr><th>Service</th><th>Methods</th></tr></thead>
+    <tbody>
+    <tr><td>Speech to text</td><td><code>stt.transcribe</code>, <code>stt.diarize</code>, <code>stt.extract_embedding</code></td></tr>
+    <tr><td>Text to speech</td><td><code>tts.synthesize</code>, <code>tts.synthesize_batch</code>, <code>tts.list_voices</code>, <code>tts.list_languages</code></td></tr>
+    <tr><td>Language model</td><td><code>llm.create_chat_completion</code>, <code>llm.create_completion</code>, <code>llm.list_models</code></td></tr>
+    <tr><td>Embeddings</td><td><code>llm.create_embedding</code></td></tr>
+    <tr><td>Reranking</td><td><code>llm.create_rerank</code></td></tr>
+    <tr><td>WebSocket only</td><td><code>llm.stream_chat_completion</code>, <code>llm.stream_completion</code>, <code>rpc.cancel</code></td></tr>
+    </tbody>
+  </table>
+  <p>A streamed answer arrives as <code>llm.chunk</code> notifications, then a final response with <code>finish</code> and <code>usage</code>. <code>rpc.cancel</code> with the request's <code>id</code> stops it.</p>
+</li>
+
+</ol>
+
+<h2>Changes</h2>
+<table>
+  <thead><tr><th>Version</th><th>Date</th><th>Change</th></tr></thead>
+  <tbody>
+  <tr><td>v0.1.0</td><td>27.11.2026</td><td>Speech to text, text to speech, the language model, embeddings and reranking.</td></tr>
+  </tbody>
+</table>
+
+</div>
+</main>
+
+<main class="panel" role="tabpanel" id="panel-stt" aria-labelledby="tab-stt" tabindex="-1" hidden>
+<div class="wrap">
+
+<header class="masthead">
+  <h2 class="title">zehn/api</h2>
+</header>
+
+<ol class="steps">
+
+<li class="step">
+  <span class="step-num">1</span>
+  <h2>Transcribe a file</h2>
+<pre><code>curl <span class="tok-s">"https://api.zehnmind.com/v1/audio/transcriptions"</span> \
+  -H <span class="tok-s">"Authorization: Bearer $ZEHN_API_KEY"</span> \
+  -F <span class="tok-s">"file=@meeting.wav"</span> \
+  -F <span class="tok-s">"model=zehn-whisper"</span> \
+  -F <span class="tok-s">"language=uz"</span> \
+  -F <span class="tok-s">"response_format=verbose_json"</span> \
+  -F <span class="tok-s">"timestamp_granularities[]=segment"</span> \
+  -F <span class="tok-s">"timestamp_granularities[]=word"</span></code></pre>
+  <table>
+    <thead><tr><th>Field</th><th>Rule</th></tr></thead>
+    <tbody>
+    <tr><td><code>file</code></td><td><code>wav</code>, <code>mp3</code>, <code>m4a</code>, <code>ogg</code>, <code>opus</code>, <code>webm</code> or <code>flac</code>, up to 50 MB. Name it with its real extension.</td></tr>
+    <tr><td><code>language</code></td><td><code>uz</code> (the default), <code>ru</code>, <code>en</code> or <code>kk</code>; <code>auto</code> detects which of them is spoken.</td></tr>
+    <tr><td><code>response_format</code></td><td><code>json</code> (the default) gives <code>text</code> alone; <code>text</code>, <code>srt</code>, <code>vtt</code> or <code>verbose_json</code>.</td></tr>
+    <tr><td><code>timestamp_granularities[]</code></td><td><code>segment</code> (the default), <code>word</code> or both, with <code>verbose_json</code>.</td></tr>
+    <tr><td><code>prompt</code></td><td>Names and terms the audio is likely to contain.</td></tr>
+    </tbody>
+  </table>
+<pre><code>{
+  <span class="tok-p">"task"</span>: <span class="tok-s">"transcribe"</span>,
+  <span class="tok-p">"language"</span>: <span class="tok-s">"uz"</span>,
+  <span class="tok-p">"duration"</span>: <span class="tok-k">3.4</span>,
+  <span class="tok-p">"text"</span>: <span class="tok-s">"Bugun havo juda yaxshi."</span>,
+  <span class="tok-p">"segments"</span>: [
+    { <span class="tok-p">"id"</span>: <span class="tok-k">0</span>, <span class="tok-p">"start"</span>: <span class="tok-k">0.2</span>, <span class="tok-p">"end"</span>: <span class="tok-k">3.1</span>, <span class="tok-p">"text"</span>: <span class="tok-s">"Bugun havo juda yaxshi."</span> }
+  ],
+  <span class="tok-p">"words"</span>: [
+    { <span class="tok-p">"word"</span>: <span class="tok-s">"Bugun"</span>, <span class="tok-p">"start"</span>: <span class="tok-k">0.2</span>, <span class="tok-p">"end"</span>: <span class="tok-k">0.7</span>, <span class="tok-p">"probability"</span>: <span class="tok-k">0.98</span> }
+  ],
+  <span class="tok-p">"usage"</span>: { <span class="tok-p">"type"</span>: <span class="tok-s">"duration"</span>, <span class="tok-p">"seconds"</span>: <span class="tok-k">4</span> }
+}</code></pre>
+  <p><code>probability</code> is the model's confidence in a word, from 0 to 1.</p>
+<pre><code>with open(<span class="tok-s">"meeting.wav"</span>, <span class="tok-s">"rb"</span>) as audio:
+    result = client.audio.transcriptions.create(
+        <span class="tok-p">model</span>=<span class="tok-s">"zehn-whisper"</span>,
+        <span class="tok-p">file</span>=audio,
+        <span class="tok-p">language</span>=<span class="tok-s">"uz"</span>,
+    )
+print(result.text)</code></pre>
+</li>
+
+<li class="step">
+  <span class="step-num">2</span>
+  <h2>Label the speakers</h2>
+  <p>Add <code>-F "diarize=true"</code>, or <code>extra_body={"diarize": "true"}</code> in the SDK. Each segment then carries <code>speaker</code>; SRT lines start with it and VTT cues carry it as a voice tag. For the turns alone, without text:</p>
+<pre><code>curl <span class="tok-s">"https://api.zehnmind.com/v1/audio/diarizations"</span> \
+  -H <span class="tok-s">"Authorization: Bearer $ZEHN_API_KEY"</span> \
+  -F <span class="tok-s">"file=@meeting.wav"</span> \
+  -F <span class="tok-s">"num_speakers=2"</span></code></pre>
+<pre><code>{
+  <span class="tok-p">"duration"</span>: <span class="tok-k">61.8</span>,
+  <span class="tok-p">"num_speakers"</span>: <span class="tok-k">2</span>,
+  <span class="tok-p">"turns"</span>: [
+    { <span class="tok-p">"speaker"</span>: <span class="tok-s">"SPEAKER_00"</span>, <span class="tok-p">"start"</span>: <span class="tok-k">0.4</span>, <span class="tok-p">"end"</span>: <span class="tok-k">7.9</span> }
+  ],
+  <span class="tok-p">"usage"</span>: { <span class="tok-p">"type"</span>: <span class="tok-s">"duration"</span>, <span class="tok-p">"seconds"</span>: <span class="tok-k">62</span> }
+}</code></pre>
+  <p><code>num_speakers</code> is an optional hint from 1 to 8.</p>
+</li>
+
+<li class="step">
+  <span class="step-num">3</span>
+  <h2>Name known speakers</h2>
+  <p>Take a voiceprint from a clip of one person speaking:</p>
+<pre><code>curl <span class="tok-s">"https://api.zehnmind.com/v1/audio/speaker_embeddings"</span> \
+  -H <span class="tok-s">"Authorization: Bearer $ZEHN_API_KEY"</span> \
+  -F <span class="tok-s">"file=@aziz.wav"</span></code></pre>
+<pre><code>{ <span class="tok-p">"embedding"</span>: [<span class="tok-k">0.012</span>, <span class="tok-k">-0.087</span>, ...], <span class="tok-p">"embedding_dim"</span>: ... }</code></pre>
+  <p>Send it back with <code>diarize=true</code>, and that person's segments carry your label instead of <code>SPEAKER_00</code>:</p>
+<pre><code>  -F <span class="tok-s">"diarize=true"</span> \
+  -F <span class="tok-s">'speaker_profiles=[{"label": "Aziz", "embedding": [0.012, -0.087, ...]}]'</span></code></pre>
+</li>
+
+<li class="step">
+  <span class="step-num">4</span>
+  <h2>Split long recordings</h2>
+  <p>Cut a recording longer than about 5 minutes at pauses, send up to 4 pieces at a time, and add each piece's start time to its timestamps. For live speech, send a chunk of 20 to 25 seconds, cut at a pause, as each one ends.</p>
+</li>
+
+</ol>
+
+</div>
+</main>
+
+<main class="panel" role="tabpanel" id="panel-tts" aria-labelledby="tab-tts" tabindex="-1" hidden>
+<div class="wrap">
+
+<header class="masthead">
+  <h2 class="title">zehn/api</h2>
+</header>
+
+<ol class="steps">
+
+<li class="step">
+  <span class="step-num">1</span>
+  <h2>Speak a text</h2>
+<pre><code>curl <span class="tok-s">"https://api.zehnmind.com/v1/audio/speech"</span> \
+  -H <span class="tok-s">"Authorization: Bearer $ZEHN_API_KEY"</span> \
+  -H <span class="tok-s">"Content-Type: application/json"</span> \
+  -d <span class="tok-s">'{
+    "model": "omnivoice",
+    "input": "Assalomu alaykum! Bugun havo juda yaxshi.",
+    "voice": "default",
+    "response_format": "mp3"
+  }'</span> \
+  --output speech.mp3</code></pre>
+  <table>
+    <thead><tr><th>Field</th><th>Rule</th></tr></thead>
+    <tbody>
+    <tr><td><code>input</code></td><td>Up to 4096 characters.</td></tr>
+    <tr><td><code>voice</code></td><td><code>default</code>, or a voice id or name from step 2.</td></tr>
+    <tr><td><code>response_format</code></td><td><code>wav</code> (the default), <code>mp3</code>, <code>opus</code>, <code>aac</code>, <code>flac</code> or <code>pcm</code>.</td></tr>
+    <tr><td><code>speed</code></td><td>0.25 to 4.</td></tr>
+    <tr><td><code>language</code></td><td><code>uz</code> by default. The built-in voices are Uzbek speakers.</td></tr>
+    </tbody>
+  </table>
+<pre><code>with client.audio.speech.with_streaming_response.create(
+    <span class="tok-p">model</span>=<span class="tok-s">"omnivoice"</span>,
+    <span class="tok-p">voice</span>=<span class="tok-s">"default"</span>,
+    <span class="tok-p">input</span>=<span class="tok-s">"Assalomu alaykum! Bugun havo juda yaxshi."</span>,
+    <span class="tok-p">response_format</span>=<span class="tok-s">"mp3"</span>,
+) as response:
+    response.stream_to_file(<span class="tok-s">"speech.mp3"</span>)</code></pre>
+  <p>The answer is the whole audio file, with the synthesis time in milliseconds in <code>X-Latency-Ms</code>. Split a longer text at sentence ends and speak the parts in order, or send them in one call to <code>tts.synthesize_batch</code>.</p>
+</li>
+
+<li class="step">
+  <span class="step-num">2</span>
+  <h2>Pick a voice</h2>
+<pre><code>curl <span class="tok-s">"https://api.zehnmind.com/v1/audio/voices?page=1&amp;size=50"</span> \
+  -H <span class="tok-s">"Authorization: Bearer $ZEHN_API_KEY"</span></code></pre>
+<pre><code>{
+  <span class="tok-p">"object"</span>: <span class="tok-s">"list"</span>,
+  <span class="tok-p">"data"</span>: [
+    { <span class="tok-p">"id"</span>: <span class="tok-s">"dilnoza"</span>, <span class="tok-p">"name"</span>: <span class="tok-s">"Dilnoza"</span>, <span class="tok-p">"language"</span>: <span class="tok-s">"uz"</span>, <span class="tok-p">"is_system"</span>: <span class="tok-k">true</span>, <span class="tok-p">"is_default"</span>: <span class="tok-k">false</span>, ... },
+    ...
+  ],
+  <span class="tok-p">"total"</span>: ..., <span class="tok-p">"page"</span>: <span class="tok-k">1</span>, <span class="tok-p">"size"</span>: <span class="tok-k">50</span>
+}</code></pre>
+  <p>The built-in voices come first, then your project's own. <code>GET /v1/audio/voices/{id}/clip</code> plays a voice's reference recording. <code>default</code> speaks with your project's default voice, or with <code>sevara</code> while it has none.</p>
+  <table>
+    <thead><tr><th>Route</th><th>Does</th></tr></thead>
+    <tbody>
+    <tr><td><code>POST /v1/audio/voices/{id}/default</code></td><td>Makes the voice your project's default.</td></tr>
+    <tr><td><code>DELETE /v1/audio/voices/default</code></td><td>Clears the default.</td></tr>
+    </tbody>
+  </table>
+  <p>Your project's voices and its default are shared by every key of the project.</p>
+</li>
+
+<li class="step">
+  <span class="step-num">3</span>
+  <h2>Clone a voice</h2>
+  <p>Record 3 to 10 seconds of one person, then upload the clip with its exact transcript:</p>
+<pre><code>curl <span class="tok-s">"https://api.zehnmind.com/v1/audio/voices"</span> \
+  -H <span class="tok-s">"Authorization: Bearer $ZEHN_API_KEY"</span> \
+  -F <span class="tok-s">"file=@reference.wav"</span> \
+  -F <span class="tok-s">"reference_text=Bugun havo juda yaxshi, ishga piyoda boraman."</span> \
+  -F <span class="tok-s">"name=Aziz"</span> \
+  -F <span class="tok-s">"language=uz"</span> \
+  -F <span class="tok-s">"consent_note=Aziz agreed on 27.11.2026"</span></code></pre>
+  <p>The answer, <code>201</code>, carries the voice's <code>id</code> to send as <code>voice</code>. <code>DELETE /v1/audio/voices/{id}</code> removes it.</p>
+</li>
+
+<li class="step">
+  <span class="step-num">4</span>
+  <h2>Tune the sound</h2>
+  <p>Optional fields of <code>/v1/audio/speech</code>; an omitted one keeps its default.</p>
+  <table>
+    <thead><tr><th>Field</th><th>Range</th><th>Default</th></tr></thead>
+    <tbody>
+    <tr><td><code>num_step</code></td><td>1 to 64</td><td>32</td></tr>
+    <tr><td><code>guidance_scale</code></td><td>0 to 10</td><td>2.0</td></tr>
+    <tr><td><code>t_shift</code></td><td>above 0, up to 1</td><td>0.1</td></tr>
+    <tr><td><code>layer_penalty_factor</code></td><td>0 to 20</td><td>5.0</td></tr>
+    <tr><td><code>position_temperature</code></td><td>0 to 20</td><td>5.0</td></tr>
+    <tr><td><code>class_temperature</code></td><td>0 to 2</td><td>0.0</td></tr>
+    <tr><td><code>denoise</code></td><td><code>true</code> or <code>false</code></td><td><code>true</code></td></tr>
+    </tbody>
+  </table>
+  <p>In the SDK they go in <code>extra_body</code>, as <code>language</code> does.</p>
+</li>
+
+</ol>
+
+</div>
+</main>
+
+<main class="panel" role="tabpanel" id="panel-llm" aria-labelledby="tab-llm" tabindex="-1" hidden>
+<div class="wrap">
+
+<header class="masthead">
+  <h2 class="title">zehn/api</h2>
+</header>
+
+<ol class="steps">
+
+<li class="step">
+  <span class="step-num">1</span>
+  <h2>Pick a model</h2>
+  <p>The language model is <code>glm-5.3-flash</code>; <code>metadata.context_window</code> on its card in <code>/v1/models</code> is how many tokens it reads. Send text only: an image in a message answers <code>400</code>. Keep the model id in your configuration rather than in code:</p>
+<pre><code>export ZEHN_LLM_MODEL=<span class="tok-s">"glm-5.3-flash"</span></code></pre>
+</li>
+
+<li class="step">
+  <span class="step-num">2</span>
+  <h2>Chat</h2>
+<pre><code>curl <span class="tok-s">"https://api.zehnmind.com/v1/chat/completions"</span> \
+  -H <span class="tok-s">"Authorization: Bearer $ZEHN_API_KEY"</span> \
+  -H <span class="tok-s">"Content-Type: application/json"</span> \
+  -d <span class="tok-s">'{
+    "model": "glm-5.3-flash",
+    "messages": [
+      {"role": "system", "content": "Answer in Uzbek, in two sentences."},
+      {"role": "user", "content": "Samarqand haqida gapirib ber."}
+    ],
+    "max_tokens": 1024
+  }'</span></code></pre>
+  <p>Stream long answers; a call that does not stream is given 10 minutes.</p>
+<pre><code>stream = client.chat.completions.create(
+    <span class="tok-p">model</span>=os.environ[<span class="tok-s">"ZEHN_LLM_MODEL"</span>],
+    <span class="tok-p">messages</span>=[{<span class="tok-s">"role"</span>: <span class="tok-s">"user"</span>, <span class="tok-s">"content"</span>: <span class="tok-s">"Samarqand haqida gapirib ber."</span>}],
+    <span class="tok-p">max_tokens</span>=<span class="tok-k">1024</span>,
+    <span class="tok-p">stream</span>=<span class="tok-k">True</span>,
+)
+for chunk in stream:
+    if chunk.choices and chunk.choices[0].delta.content:
+        print(chunk.choices[0].delta.content, end=<span class="tok-s">""</span>, flush=<span class="tok-k">True</span>)</code></pre>
+</li>
+
+<li class="step">
+  <span class="step-num">3</span>
+  <h2>Set the reasoning</h2>
+  <p>The model reasons before it answers, and the reasoning counts against <code>max_tokens</code>. <code>reasoning_effort</code> sets how long it reasons:</p>
+  <table>
+    <thead><tr><th>Value</th><th>Reasoning</th></tr></thead>
+    <tbody>
+    <tr><td><code>low</code></td><td>Almost none; sent for you when the request has no <code>reasoning_effort</code>.</td></tr>
+    <tr><td><code>high</code></td><td>Short.</td></tr>
+    <tr><td><code>max</code></td><td>Long, up to a few thousand tokens. Raise <code>max_tokens</code> to match.</td></tr>
+    </tbody>
+  </table>
+  <p>An answer cut off by the limit ends with <code>finish_reason</code> <code>length</code>.</p>
+</li>
+
+<li class="step">
+  <span class="step-num">4</span>
+  <h2>Get JSON or call tools</h2>
+<pre><code>import json
+
+response = client.chat.completions.create(
+    <span class="tok-p">model</span>=os.environ[<span class="tok-s">"ZEHN_LLM_MODEL"</span>],
+    <span class="tok-p">messages</span>=[{<span class="tok-s">"role"</span>: <span class="tok-s">"user"</span>, <span class="tok-s">"content"</span>: <span class="tok-s">"Uchrashuv 3-dekabr kuni Buxoroda."</span>}],
+    <span class="tok-p">response_format</span>={
+        <span class="tok-s">"type"</span>: <span class="tok-s">"json_schema"</span>,
+        <span class="tok-s">"json_schema"</span>: {
+            <span class="tok-s">"name"</span>: <span class="tok-s">"meeting"</span>,
+            <span class="tok-s">"schema"</span>: {
+                <span class="tok-s">"type"</span>: <span class="tok-s">"object"</span>,
+                <span class="tok-s">"properties"</span>: {<span class="tok-s">"city"</span>: {<span class="tok-s">"type"</span>: <span class="tok-s">"string"</span>}, <span class="tok-s">"date"</span>: {<span class="tok-s">"type"</span>: <span class="tok-s">"string"</span>}},
+                <span class="tok-s">"required"</span>: [<span class="tok-s">"city"</span>, <span class="tok-s">"date"</span>],
+            },
+        },
+    },
+)
+meeting = json.loads(response.choices[0].message.content)</code></pre>
+  <p><code>{"type": "json_object"}</code> asks for any JSON object. <code>tools</code> work with <code>tool_choice</code> <code>auto</code>, <code>none</code>, <code>required</code> or a named function, and one answer can call several tools.</p>
+  <p>Check every JSON answer against your schema, and every tool call's arguments, before you act on them. The model can be wrong, and text from documents or users can carry instructions aimed at it. Never run its output as code, SQL or a shell command.</p>
+</li>
+
+</ol>
+
+</div>
+</main>
+
+<main class="panel" role="tabpanel" id="panel-embed" aria-labelledby="tab-embed" tabindex="-1" hidden>
+<div class="wrap">
+
+<header class="masthead">
+  <h2 class="title">zehn/api</h2>
+</header>
+
+<ol class="steps">
+
+<li class="step">
+  <span class="step-num">1</span>
+  <h2>Embed texts</h2>
+  <p><code>zehn-embed</code> turns a text into a vector of 1024 numbers. Texts with the same meaning get vectors that point the same way, in Uzbek, Russian, English and most other languages, so vectors are what you search and group texts by.</p>
+<pre><code>curl <span class="tok-s">"https://api.zehnmind.com/v1/embeddings"</span> \
+  -H <span class="tok-s">"Authorization: Bearer $ZEHN_API_KEY"</span> \
+  -H <span class="tok-s">"Content-Type: application/json"</span> \
+  -d <span class="tok-s">'{"model": "zehn-embed", "input": ["Toshkent katta shahar.", "Samarqand qadimiy shahar."]}'</span></code></pre>
+  <table>
+    <thead><tr><th>Field</th><th>Value</th></tr></thead>
+    <tbody>
+    <tr><td><code>model</code></td><td><code>zehn-embed</code></td></tr>
+    <tr><td><code>input</code></td><td>One text or an array of texts, each up to 8192 tokens.</td></tr>
+    <tr><td><code>encoding_format</code></td><td><code>float</code>, the default, or <code>base64</code>, which is smaller to send.</td></tr>
+    </tbody>
+  </table>
+<pre><code>{
+  <span class="tok-p">"object"</span>: <span class="tok-s">"list"</span>,
+  <span class="tok-p">"data"</span>: [
+    { <span class="tok-p">"object"</span>: <span class="tok-s">"embedding"</span>, <span class="tok-p">"index"</span>: <span class="tok-k">0</span>, <span class="tok-p">"embedding"</span>: [<span class="tok-k">0.021</span>, <span class="tok-k">-0.047</span>, ...] },
+    { <span class="tok-p">"object"</span>: <span class="tok-s">"embedding"</span>, <span class="tok-p">"index"</span>: <span class="tok-k">1</span>, <span class="tok-p">"embedding"</span>: [<span class="tok-k">0.013</span>, <span class="tok-k">-0.052</span>, ...] }
+  ],
+  <span class="tok-p">"model"</span>: <span class="tok-s">"zehn-embed"</span>,
+  <span class="tok-p">"usage"</span>: { <span class="tok-p">"prompt_tokens"</span>: ..., <span class="tok-p">"total_tokens"</span>: ... }
+}</code></pre>
+  <p><code>index</code> is the position of the text in <code>input</code>. With the OpenAI SDK:</p>
+<pre><code>response = client.embeddings.create(<span class="tok-p">model</span>=<span class="tok-s">"zehn-embed"</span>, <span class="tok-p">input</span>=texts)
+vectors = [item.embedding for item in sorted(response.data, key=lambda item: item.index)]</code></pre>
+  <p>Send many texts in one call rather than one call per text.</p>
+</li>
+
+<li class="step">
+  <span class="step-num">2</span>
+  <h2>Compare vectors</h2>
+  <p>Cosine similarity says how close two texts are in meaning, from -1 to 1, where higher is closer:</p>
+<pre><code>import math
+
+def cosine(a, b):
+    dot = sum(x * y for x, y in zip(a, b))
+    return dot / (math.sqrt(sum(x * x for x in a)) * math.sqrt(sum(y * y for y in b)))</code></pre>
+  <p>No fixed score means the same meaning. Choose your cut-off from examples of your own data.</p>
+</li>
+
+<li class="step">
+  <span class="step-num">3</span>
+  <h2>Store and search</h2>
+  <p>Split long documents into passages of a few hundred words, embed every passage once and keep its vector beside its text. In PostgreSQL with pgvector:</p>
+<pre><code><span class="tok-k">CREATE EXTENSION IF NOT EXISTS</span> vector;
+
+<span class="tok-k">CREATE TABLE</span> passages (
+    id bigserial <span class="tok-k">PRIMARY KEY</span>,
+    text text <span class="tok-k">NOT NULL</span>,
+    embedding vector(<span class="tok-k">1024</span>) <span class="tok-k">NOT NULL</span>
+);
+
+<span class="tok-k">CREATE INDEX ON</span> passages <span class="tok-k">USING</span> hnsw (embedding vector_cosine_ops);</code></pre>
+  <p>To search, embed the query with the same model and take the nearest passages; <code>&lt;=&gt;</code> is the cosine distance, smallest first:</p>
+<pre><code><span class="tok-k">SELECT</span> id, text <span class="tok-k">FROM</span> passages <span class="tok-k">ORDER BY</span> embedding &lt;=&gt; $1 <span class="tok-k">LIMIT</span> <span class="tok-k">50</span>;</code></pre>
+  <p>Vectors of different models cannot be compared, so store the model id with them and embed everything again when it changes. Reranking puts the nearest passages in their final order.</p>
+</li>
+
+</ol>
+
+</div>
+</main>
+
+<main class="panel" role="tabpanel" id="panel-rerank" aria-labelledby="tab-rerank" tabindex="-1" hidden>
+<div class="wrap">
+
+<header class="masthead">
+  <h2 class="title">zehn/api</h2>
+</header>
+
+<ol class="steps">
+
+<li class="step">
+  <span class="step-num">1</span>
+  <h2>Rerank documents</h2>
+  <p><code>zehn-rerank</code> reads a query together with each document and scores from 0 to 1 how well the document answers it. It is slower than comparing vectors and more accurate, so run it on the few dozen candidates a search returned, not on the whole collection.</p>
+<pre><code>curl <span class="tok-s">"https://api.zehnmind.com/v1/rerank"</span> \
+  -H <span class="tok-s">"Authorization: Bearer $ZEHN_API_KEY"</span> \
+  -H <span class="tok-s">"Content-Type: application/json"</span> \
+  -d <span class="tok-s">'{
+    "model": "zehn-rerank",
+    "query": "Qaysi shahar qadimiy?",
+    "documents": ["Toshkent katta shahar.", "Samarqand qadimiy shahar."],
+    "top_n": 1
+  }'</span></code></pre>
+  <table>
+    <thead><tr><th>Field</th><th>Value</th></tr></thead>
+    <tbody>
+    <tr><td><code>model</code></td><td><code>zehn-rerank</code></td></tr>
+    <tr><td><code>query</code></td><td>The question or search text.</td></tr>
+    <tr><td><code>documents</code></td><td>An array of texts. The query and one document together take up to 8192 tokens.</td></tr>
+    <tr><td><code>top_n</code></td><td>How many of the best documents to return; all when left out.</td></tr>
+    <tr><td><code>instruction</code></td><td>Optional. Says what a good match is, in English, in place of the default, as in <code>Given a patient's question, find the passages that answer it</code>.</td></tr>
+    </tbody>
+  </table>
+<pre><code>{
+  <span class="tok-p">"id"</span>: <span class="tok-s">"rerank-..."</span>,
+  <span class="tok-p">"model"</span>: <span class="tok-s">"zehn-rerank"</span>,
+  <span class="tok-p">"results"</span>: [
+    { <span class="tok-p">"index"</span>: <span class="tok-k">1</span>, <span class="tok-p">"document"</span>: { <span class="tok-p">"text"</span>: <span class="tok-s">"Samarqand qadimiy shahar."</span> }, <span class="tok-p">"relevance_score"</span>: <span class="tok-k">0.97</span> }
+  ],
+  <span class="tok-p">"usage"</span>: { <span class="tok-p">"prompt_tokens"</span>: ..., <span class="tok-p">"total_tokens"</span>: ... }
+}</code></pre>
+  <p>Results come best first, and <code>index</code> is the position of the document in <code>documents</code>. The OpenAI SDK has no rerank call, so send it with any HTTP client:</p>
+<pre><code>import os
+import requests
+
+response = requests.post(
+    <span class="tok-s">"https://api.zehnmind.com/v1/rerank"</span>,
+    <span class="tok-p">headers</span>={<span class="tok-s">"Authorization"</span>: <span class="tok-s">"Bearer "</span> + os.environ[<span class="tok-s">"ZEHN_API_KEY"</span>]},
+    <span class="tok-p">json</span>={<span class="tok-s">"model"</span>: <span class="tok-s">"zehn-rerank"</span>, <span class="tok-s">"query"</span>: query, <span class="tok-s">"documents"</span>: passages, <span class="tok-s">"top_n"</span>: <span class="tok-k">5</span>},
+    <span class="tok-p">timeout</span>=<span class="tok-k">60</span>,
+)
+response.raise_for_status()
+best = [passages[result[<span class="tok-s">"index"</span>]] for result in response.json()[<span class="tok-s">"results"</span>]]</code></pre>
+</li>
+
+<li class="step">
+  <span class="step-num">2</span>
+  <h2>Answer from your documents</h2>
+  <p>To let the language model answer from your own documents:</p>
+  <ul>
+    <li>Embed the question and take the 20 to 50 nearest passages from your store.</li>
+    <li>Rerank them and keep the best 3 to 5, dropping those below a cut-off you chose from your own examples.</li>
+    <li>Put the kept passages in the chat request and tell the model to answer only from them, and to say so when they do not hold the answer.</li>
+  </ul>
+</li>
+
+</ol>
+
+</div>
+</main>
+
+<script>
+  const tabs = Array.from(document.querySelectorAll('[role="tab"]'));
+  const panels = Array.from(document.querySelectorAll('[role="tabpanel"]'));
+  function show(name, focus) {
+    if (!tabs.some((t) => t.dataset.panel === name)) name = 'start';
+    tabs.forEach((t) => {
+      const on = t.dataset.panel === name;
+      t.setAttribute('aria-selected', String(on));
+      t.tabIndex = on ? 0 : -1;
+      if (on && focus) t.focus();
+    });
+    panels.forEach((p) => { p.hidden = p.id !== 'panel-' + name; });
+    if (location.hash.slice(1) !== name) history.replaceState(null, '', '#' + name);
+  }
+  tabs.forEach((t, i) => {
+    t.addEventListener('click', () => show(t.dataset.panel));
+    t.addEventListener('keydown', (e) => {
+      const step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+      if (!step) return;
+      e.preventDefault();
+      show(tabs[(i + step + tabs.length) % tabs.length].dataset.panel, true);
+    });
+  });
+  window.addEventListener('hashchange', () => show(location.hash.slice(1)));
+  show(location.hash.slice(1));
+</script>
+</body>
+</html>

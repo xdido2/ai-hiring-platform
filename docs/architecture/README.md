@@ -38,16 +38,20 @@ documents is output, not source.
       tree).
 - [x] **Sequence** — [diagrams/sequences.md](diagrams/sequences.md). CV
       ingestion; session start with the device check, consent and admission
-      control; live interview turn (VAD → STT → graph → TTS) with barge-in;
+      control; live interview turn (VAD → chunked STT → graph → sentence TTS)
+      with barge-in;
       disconnect and resume mid-interview; post-interview grading with the
       recruiter approval gate.
 - [x] **LangGraph** — [diagrams/langgraph.md](diagrams/langgraph.md). Both
       graphs: nodes, conditional edges as exact predicates, persisted state
       slices, the human review interrupt, checkpoint and retry behaviour.
 
-What is still missing from Phase 2: most of the ADRs. Two are written
+What is still missing from Phase 2: most of the ADRs. Five are written
 ([0001](decisions/0001-sqlalchemy-models-and-separate-pydantic-schemas.md),
-[0010](decisions/0010-structurizr-dsl-and-dbml-for-diagrams.md)); eight more are
+[0010](decisions/0010-structurizr-dsl-and-dbml-for-diagrams.md),
+[0011](decisions/0011-hosted-stt-and-tts-instead-of-local-inference.md),
+[0012](decisions/0012-zehnmind-gateway-with-pause-chunked-stt-and-sentence-tts.md),
+[0013](decisions/0013-hosted-embeddings-and-reranking.md)); eight more are
 scoped and writable now, listed in [decisions/README.md](decisions/README.md).
 The diagrams record the decisions and the reasoning, but several choices named
 in them deserve their own one-pager — see the trade-off list below.
@@ -63,10 +67,13 @@ Recorded here so later diagrams do not quietly contradict them.
 | Tenancy | single pool, no `organizations` | [erd.md](diagrams/erd.md) |
 | Conversation state | LangGraph Postgres checkpoint, addressed by `thread_id`; our tables never duplicate it | [erd.md](diagrams/erd.md) |
 | Rubric mutability | versioned and immutable once interviewed against | [erd.md](diagrams/erd.md) |
-| LLM | hosted API behind a provider interface, no local vLLM | [constraints.md](constraints.md) |
-| Speech inference | one dedicated process, bounded concurrency | [constraints.md](constraints.md) |
+| AI provider | one Zehnmind gateway for every AI call, one project key | [ADR-0012](decisions/0012-zehnmind-gateway-with-pause-chunked-stt-and-sentence-tts.md) |
+| LLM | hosted `glm-5.3-flash` behind a provider interface, no local vLLM | [constraints.md](constraints.md), [ADR-0012](decisions/0012-zehnmind-gateway-with-pause-chunked-stt-and-sentence-tts.md) |
+| Speech inference | hosted: pause-chunked STT, sentence-level TTS; only Silero VAD runs here | [ADR-0011](decisions/0011-hosted-stt-and-tts-instead-of-local-inference.md), [ADR-0012](decisions/0012-zehnmind-gateway-with-pause-chunked-stt-and-sentence-tts.md) |
+| Retrieval models | hosted BGE-M3 (1024-dim) and Qwen3-Reranker-4B; the worker holds no model | [ADR-0013](decisions/0013-hosted-embeddings-and-reranking.md) |
+| Processes | four: API+WS, worker, migrations, frontend | [code-layout.md](code-layout.md) |
 | Diarization | out of scope — speakers are labelled by the protocol | [constraints.md](constraints.md) |
-| Interview language | per-job field; `en` and `ru` spoken, `uz` pending measurement | [constraints.md](constraints.md) |
+| Interview language | per-job field; **Uzbek is the primary demo language** (`Q-05`); `en` and `ru` spoken as far as their measurement allows | [constraints.md](constraints.md), [ADR-0012](decisions/0012-zehnmind-gateway-with-pause-chunked-stt-and-sentence-tts.md) |
 
 ## Trade-offs
 
@@ -83,7 +90,10 @@ one-pager because they are the questions a defense will push hardest on.
 | How scoring stays deterministic and reproducible | [langgraph.md](diagrams/langgraph.md) "Determinism, and its limit" | **ADR** — including the honest limit of a hosted LLM |
 | pgvector vs. a dedicated vector DB | index notes in [erd.md](diagrams/erd.md) | **ADR** |
 | Chunking strategy for CVs, job specs and reference docs | sketched in [sequences.md](diagrams/sequences.md) §1 | **ADR** — needs the measured version |
-| Utterance-level STT vs. true incremental streaming | gated on the S0 spike | **ADR** — after [spike-voice-latency.md](spike-voice-latency.md) has numbers |
+| Hosted speech vs. local STT/TTS inference | [ADR-0011](decisions/0011-hosted-stt-and-tts-instead-of-local-inference.md) — decided 2026-11-27: hosted, VAD stays local | — |
+| Utterance-level STT vs. true incremental streaming | [ADR-0012](decisions/0012-zehnmind-gateway-with-pause-chunked-stt-and-sentence-tts.md) — neither: pause-chunked upload, because the gateway has no streaming STT. ADR-0011's "streaming" rested on an assumption (`A-13`) the vendor falsified | — |
+| Local vs. hosted embeddings and reranking | [ADR-0013](decisions/0013-hosted-embeddings-and-reranking.md) — decided 2026-11-27: hosted | — |
 | SQLModel vs. SQLAlchemy + separate Pydantic schemas | [ADR-0001](decisions/0001-sqlalchemy-models-and-separate-pydantic-schemas.md) — decided: SQLAlchemy + separate schemas | — |
 | Nginx serving the SPA vs. FastAPI serving it | [backend-skeleton.md](backend-skeleton.md) | **ADR** — short |
-| Uzbek TTS: spoken or text-only | [constraints.md](constraints.md) | **ADR** — after measurement |
+| What each interview language promises | [constraints.md](constraints.md); Uzbek TTS is no longer in doubt — the gateway has 22 native Uzbek voices ([ADR-0012](decisions/0012-zehnmind-gateway-with-pause-chunked-stt-and-sentence-tts.md)) | **ADR-0009** — needs WER on real speech per language |
+| Candidate audio and CV text sent to a third-party processor (one counterparty since ADR-0012) | [ADR-0011](decisions/0011-hosted-stt-and-tts-instead-of-local-inference.md) consequences, [../requirements/security-boundaries.md](../requirements/security-boundaries.md) §1 | **ADR** — needs the provider's data terms (`Q-08`) |

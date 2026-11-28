@@ -13,6 +13,15 @@ not a requirement.
 `eval` (evaluation set), `measure` (recorded measurement), `demo` (shown in the
 walkthrough), `review` (design review; no automated check possible).
 
+**Amended 2026-11-27.** Hosted STT and TTS were confirmed
+([ADR-0011](../architecture/decisions/0011-hosted-stt-and-tts-instead-of-local-inference.md)),
+and the same day the provider was named and measured: one gateway, Zehnmind,
+for every AI call, with no streaming STT or TTS ([ADR-0012](../architecture/decisions/0012-zehnmind-gateway-with-pause-chunked-stt-and-sentence-tts.md)), and with embeddings and
+reranking hosted as well ([ADR-0013](../architecture/decisions/0013-hosted-embeddings-and-reranking.md)). No requirement was dropped. These rows changed
+what they oblige: `FR-C-07` (consent names the processor), `FR-D-02`, `NFR-01`
+(now at risk), `NFR-03`, `NFR-05`, `NFR-10`, `NFR-16`, `NFR-17` and `NFR-19`.
+Each is marked where it stands.
+
 ## A. Identity, roles and access
 
 | ID | P | Requirement | Acceptance criterion | Verified by |
@@ -51,14 +60,14 @@ walkthrough), `review` (design review; no automated check possible).
 | FR-C-04 | M | An invite is single-purpose, bound to one application, expiring and revocable | An invite cannot open another application; revoked → 410; expired → 410 | authz |
 | FR-C-05 | M | An invite token is not a session credential: opening the invite exchanges it for a session-scoped one | The invite token alone cannot drive the interview WebSocket | authz |
 | FR-C-06 | M | A candidate sees only the public job description, their own interview and their own status | Schema and authorization tests, per FR-A-02 and FR-A-06 | authz |
-| FR-C-07 | M | A device check precedes the session, and starting requires explicit consent to being recorded | No audio is captured before consent is persisted with a timestamp | e2e |
+| FR-C-07 | M | A device check precedes the session, and starting requires explicit consent to being recorded **and to the recording being transcribed by a named third-party provider** | No audio is captured before consent is persisted with a timestamp; the consent text names the processing and the processor — Zehnmind, since ADR-0012 — and the test asserts the text is present on the screen that captures it | e2e |
 
 ## D. Live interview
 
 | ID | P | Requirement | Acceptance criterion | Verified by |
 | --- | --- | --- | --- | --- |
 | FR-D-01 | M | The interview runs in the browser over one WebSocket, with server-driven turn taking | A full interview completes over a single socket | e2e |
-| FR-D-02 | M | Candidate speech is VAD-segmented and transcribed; the interviewer speaks via TTS | Spoken turns appear as `interview_turns` with transcripts | e2e |
+| FR-D-02 | M | Candidate speech is segmented by local VAD into pause-bounded chunks, uploaded to the hosted STT while the candidate is still talking, and joined into one turn transcript; the interviewer speaks via sentence-level hosted TTS (ADR-0012) | Spoken turns appear as `interview_turns` with transcripts, word timings and `stt_model` recorded as `provider:model` | e2e |
 | FR-D-03 | M | Phases follow [domain-study.md](domain-study.md) §6, and every must-check criterion gets at least one question unless the budget runs out | A completed interview covers each criterion or marks it `not_assessed` with the budget as the reason | integration |
 | FR-D-04 | M | Follow-ups trigger on vague, contradictory or off-target answers, bounded by a per-criterion cap | A deliberately vague answer produces exactly one follow-up when the cap is 1 | unit |
 | FR-D-05 | M | Barge-in: candidate speech during playback stops the interviewer and records the utterance as truncated | Playback stops within NFR-02; the truncated turn is stored with what was actually spoken | integration |
@@ -130,25 +139,25 @@ requirement is restated — not quietly dropped.
 
 | ID | P | Requirement | Acceptance criterion | Verified by |
 | --- | --- | --- | --- | --- |
-| NFR-01 | M | Turn latency (TTFA) p50 ≤ 1.5 s, p95 ≤ 3.0 s on the dev host | Measured over ≥10 turns, reported per stage. If the spike lands worse, the latency-hiding measures become mandatory, not optional | measure |
+| NFR-01 | M | Turn latency (TTFA) p50 ≤ 1.5 s, p95 ≤ 3.0 s on the dev host | Measured over ≥10 turns, reported per stage **and per side of the network**, since three of five stages are a provider's (ADR-0011). **At risk:** ADR-0012 estimates 1.4-2.2 s with pause-chunked STT and sentence-level TTS, so latency hiding (an acknowledgement clip pre-synthesized at session start) is mandatory, not optional. When an acknowledgement plays, TTFA is reported twice — to the acknowledgement and to the first content sentence — so a filler cannot hide a slow pipeline | measure |
 | NFR-02 | M | Barge-in stops interviewer playback within 300 ms of detected speech onset | Measured in the voice path | measure |
-| NFR-03 | M | The end-of-speech silence window is configurable (300-800 ms), default set by the spike | Config field exists; the chosen default is justified by the measurement | measure |
+| NFR-03 | M | The end-of-turn window is configurable (300-800 ms), default set by the spike. The chunk pause (~250 ms) and the minimum chunk length (~2 s) that drive pause-chunked STT are separate settings, also set by the spike (ADR-0012) | Three config fields exist; each chosen default is justified by the measurement | measure |
 | NFR-04 | S | A grading run for a 20-minute interview finishes within 3 min p95 | Measured on the eval set | measure |
-| NFR-05 | M | Concurrent live sessions are hard-capped (default 2 here); over-cap requests are rejected cleanly | No partial session rows, no orphaned locks, invite preserved | integration |
+| NFR-05 | M | Concurrent live sessions are hard-capped; over-cap requests are rejected cleanly | No partial session rows, no orphaned locks, invite preserved. The default was 2 because of local model memory; it **stays 2**, now justified by the gateway's limit of 4 concurrent calls per service per project, shared by every key (ADR-0012). A Redis-backed limiter per pool (`stt`, `tts`, `llm`, with embeddings and reranking drawing from `llm`) rations the slots with priority live > assistant > worker, and the worker holds at most one `llm` slot while any session is live | integration |
 | NFR-06 | M | Resume grace window default 120 s, configurable; inside it the full state is restored | Per FR-D-06 | e2e |
 | NFR-07 | M | A restart loses at most the in-flight turn | Kill `-9` the API mid-interview, rejoin, continue | integration |
 | NFR-08 | M | Queue delivery is at-least-once, so every consumer is idempotent by key | A redelivered job writes nothing twice | integration |
 | NFR-09 | M | Upload limits are enforced on bytes actually read (10 MB CV, 25 MB reference doc) | An oversized upload aborts mid-stream with 413, with no object written | integration |
-| NFR-10 | M | No secret in the repository; keys come from the environment; outbound provider payloads are logged with content redacted | A grep of the history finds no key; logs contain no transcript text or key material | review |
+| NFR-10 | M | No secret in the repository; the one gateway key (`ZEHN_API_KEY`, ADR-0012) comes from the environment and reaches only the API and the worker, never the SPA; outbound provider payloads are logged with content redacted, and audio is never logged — only object keys, byte counts and the gateway's `X-Request-Id` | A grep of the history finds no key; logs contain no transcript text, no audio and no key material | review |
 | NFR-11 | M | Passwords argon2id; access tokens short-lived; invite tokens ≥ 128 bits of entropy from a CSPRNG | Reviewed, plus a test that two invites never collide and tokens are not sequential | unit |
 | NFR-12 | M | Recordings and documents are served only through authorized, expiring URLs; no bucket is public | Fetching an object key without authorization fails | authz |
 | NFR-13 | M | Grading input is text only: rubric, transcript, trusted chunks. No audio features (pitch, accent, speech rate) and no demographic attributes reach the scorer | The scorer's input contract is asserted field by field in a test | unit |
 | NFR-14 | M | STT accuracy is measured per offered language, and a language whose accuracy is unacceptable is not offered in voice mode | WER per language published in the report; the decision follows the number | eval |
 | NFR-15 | M | Repeated grading of one transcript reproduces ≥ 95% of criterion verdicts identically | Variance measured over ≥ 5 runs on the eval set and reported | eval |
-| NFR-16 | M | Recall@k is measured with and without reranking, and the shipped configuration is the one the number justifies | Reported in the evaluation write-up | eval |
-| NFR-17 | M | The whole stack fits the ~4.5 GB working budget on the dev host | Measured RSS per container published against the estimates in [../architecture/constraints.md](../architecture/constraints.md) | measure |
+| NFR-16 | M | Recall@k is measured with and without reranking, and the shipped configuration is the one the number justifies. Since ADR-0013 both models are hosted (`zehn-embed`, BGE-M3; `zehn-rerank`, Qwen3-Reranker-4B), so "without reranking" means not making the rerank call | Reported in the evaluation write-up, with the rerank cut-off chosen from the eval set | eval |
+| NFR-17 | M | The whole stack fits the ~4.5 GB working budget on the dev host | Measured RSS per container published against the estimates in [../architecture/constraints.md](../architecture/constraints.md). Since ADR-0013 the only model the system holds is Silero VAD in the API; the worker loads none | measure |
 | NFR-18 | M | All timestamps are `timestamptz`; audio positions are integer milliseconds from session start | Schema review plus a test that a re-encoded recording keeps quotes clickable | unit |
-| NFR-19 | S | Per-interview provider spend is bounded and logged | A configured ceiling aborts an interview path rather than spending past it | integration |
+| NFR-19 | S | Per-interview provider spend is bounded and logged across **every** gateway capability: LLM tokens, STT billed seconds, TTS characters, embedding and rerank tokens | STT is counted from the gateway's `usage.seconds`, which rounds each chunk up to a whole second, not from audio length (ADR-0012). A configured ceiling aborts an interview path rather than spending past it; a ceiling covering only the LLM does not satisfy this row. The ceiling values wait on pricing (`Q-16`) | integration |
 | NFR-20 | M | The repository documents setup such that a reviewer reproduces the demo from a clean clone | A second machine, or a clean container, follows the README to a working stack | demo |
 
 ## Out of scope
@@ -161,8 +170,10 @@ Stated so that absence reads as a decision rather than an omission.
 | Later interview rounds, offers, ATS integration | The product is the first-round screen |
 | Outbound email and webhook notifications | Brief stretch goal; the invite link can be delivered by hand for the demo |
 | Multi-tenant organizations | Single pool, one hiring team ([../architecture/diagrams/erd.md](../architecture/diagrams/erd.md)) |
-| Speaker diarization | Speaker identity is structural in the protocol; diarizing it is work the architecture does not need ([../architecture/constraints.md](../architecture/constraints.md)) |
+| Speaker diarization, speaker profiles, voice cloning, face recognition | Speaker identity is structural in the protocol; diarizing it is work the architecture does not need ([../architecture/constraints.md](../architecture/constraints.md)). The gateway offers all four, and the key can reach them; voiceprints and face data are biometric data with their own consent and fairness questions, and none of them solves a problem this product has (ADR-0012) |
 | Local LLM serving | Does not fit 8 GB without CUDA ([../architecture/constraints.md](../architecture/constraints.md)) |
+| Local STT/TTS inference (faster-whisper, Piper), local embedder and reranker | Hosted APIs were confirmed for both on 2026-11-27, and the accuracy a 4.5 GB budget allows is a fairness ceiling, not an engineering preference ([ADR-0011](../architecture/decisions/0011-hosted-stt-and-tts-instead-of-local-inference.md)). The retrieval models followed the same day ([ADR-0013](../architecture/decisions/0013-hosted-embeddings-and-reranking.md)). Still implementable behind the same adapters if provider data terms fail |
+| Offline operation of the voice interview and of document indexing | Every AI call is now a network call, embedding included. The test suite stays offline via fakes (`FR-H-04`); the product does not |
 | Anti-cheat and voice-consistency checks | Brief stretch goal; carries its own fairness risk ([fairness-risks.md](fairness-risks.md) `FAIR-22`) |
 | Mobile applications | Browser only |
 | Candidate-facing feedback reports | A product decision with legal weight that this project is not positioned to make (`Q-09`) |

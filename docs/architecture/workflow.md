@@ -35,18 +35,30 @@ sinks fixed-deadline projects.
 
 ## The approval gate
 
-Nothing in the backlog below starts until the design is approved and provider
-API keys are issued. Until then the work is Phase 1 and Phase 2: the
+Nothing in the backlog below starts until the design is approved. The provider
+key arrived on 2026-11-27 — one project key for the Zehnmind gateway
+([ADR-0012](decisions/0012-zehnmind-gateway-with-pause-chunked-stt-and-sentence-tts.md))
+— so approval is now the only gate. Until then the work is Phase 1 and Phase 2: the
 requirements pack in [../requirements/](../requirements/) and the remaining
 ADRs. The nine design corrections that Phase 1 turned up are applied — the
 finding and its closure are both recorded in
 [../requirements/open-questions.md](../requirements/open-questions.md) §6.
 
-The one exception is **measurement**, which needs no approval and no keys. The
-local stages of S0 — VAD, STT, TTS — run on open-weight models on this host, and
-seven decisions listed in
-[../requirements/open-questions.md](../requirements/open-questions.md) §4 can be
-retired while implementation waits. Only the LLM stage of the spike needs a key.
+The one exception is **measurement**. With STT and TTS hosted
+([ADR-0011](decisions/0011-hosted-stt-and-tts-instead-of-local-inference.md)),
+only the VAD stage of the voice spike is local. The vendor was named on
+2026-11-27 and the key is in hand, so **S0 is unblocked and first**. It matters
+more than before: the gateway streams neither STT nor TTS, so the turn is
+rebuilt around pause-chunked uploads and sentence-level synthesis, and its
+estimated 1.4-2.2 s TTFA straddles `NFR-01`. ADR-0012 records the first
+single-call readings; S0 turns them into p50/p95 per stage.
+
+The retrieval measurements — Recall@k over chunking variants and with/without
+reranking (`NFR-16`) — also run against the gateway now that embeddings and
+reranking are hosted ([ADR-0013](decisions/0013-hosted-embeddings-and-reranking.md)).
+With the key in hand they need nothing but the eval corpus. Those are the
+decisions in [../requirements/open-questions.md](../requirements/open-questions.md)
+§4 that can be retired while implementation waits.
 
 ## Slice backlog
 
@@ -55,7 +67,7 @@ after the gate above.
 
 | # | Slice | Done when |
 | --- | --- | --- |
-| S0 | Voice latency spike (throwaway) | Measured TTFA table + findings committed. See [spike-voice-latency.md](spike-voice-latency.md) |
+| S0 | Voice latency spike (throwaway) — **unblocked: needs the key, which is in hand, not approval** | Measured TTFA table + findings committed, split by which side of the network each stage is on. See [spike-voice-latency.md](spike-voice-latency.md) |
 | S1 | Skeleton: Compose, config, health, Alembic, lint, pytest | `docker compose up` boots; `/health` returns 200; empty test suite green |
 | S2 | Auth + RBAC | Recruiter and candidate tokens; a candidate hitting a recruiter endpoint gets 403, proven by test |
 | S3 | Jobs + rubrics CRUD, lifecycle states | Recruiter creates a job with a rubric in the browser |
@@ -66,7 +78,7 @@ after the gate above.
 | S8 | Interview over WS — **text mode** | Full interview end to end by typing; kill the browser mid-interview and resume at the same question |
 | S9 | Grading graph + quote verification | Every score carries a verified quote with a timestamp; re-running the job twice does not double-write |
 | S10 | Recruiter portal: pipeline, scorecard, playback synced to transcript | Recruiter reviews and overrides a decision; audit log records who and why |
-| S11 | Voice: real audio path, barge-in, recording finalize | Spoken interview works; interrupting the interviewer stops playback and is handled in history |
+| S11 | Voice: real audio path — pause-chunked STT, sentence-level TTS, barge-in, recording finalize | Spoken interview works; interrupting the interviewer stops playback, cancels the TTS and LLM calls in flight, and is handled in history; TTFA recorded per turn |
 | S12 | Evaluation set + report + README walkthrough | Retrieval, grading consistency and latency numbers written up |
 
 **Why text mode (S8) before voice (S11).** Voice is transport over a

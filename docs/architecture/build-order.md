@@ -14,7 +14,7 @@ service is added in the phase where the first feature needs it — not earlier.
 | 2 | S2 auth + RBAC | Postgres | login works, a candidate gets 403 on a recruiter route |
 | 3 | S3 jobs + rubrics | Postgres | a job with a rubric created through the API |
 | 4 | S4a document upload | **+ MinIO** | a PDF uploaded, parsed and chunked |
-| 5 | S4b background ingestion | **+ Redis + ARQ** | embedding runs as an idempotent job |
+| 5 | S4b background ingestion | **+ Redis + ARQ** | embedding runs as an idempotent job against the gateway |
 | 6 | S5+ retrieval, interview, grading | as needed | per [workflow.md](workflow.md) backlog |
 
 Phases 1 to 3 are three real slices of product on **one** container. Redis, the
@@ -59,8 +59,9 @@ api_docs_enabled    # bool — see the note on docs_url below
 Plus `model_config = SettingsConfigDict(env_file=".env", extra="forbid")` and
 one `@lru_cache def get_settings()`.
 
-The provider fields (`llm_provider`, `stt_provider`, …) and the JWT, MinIO and
-Redis settings are **not** here yet. Each one is added in the phase that reads
+The gateway settings (base URL, `ZEHN_API_KEY`, model ids), the provider
+switches (`llm_provider`, `stt_provider`, …) and the JWT, MinIO and Redis
+settings are **not** here yet. Each one is added in the phase that reads
 it. A settings class listing services that do not exist is a readiness check
 that cannot pass.
 
@@ -280,9 +281,28 @@ Adds: Redis in compose, `redis` + `arq`, `worker.py`, the `redis_url` setting,
 and a third entry in `/health/ready`.
 
 The trigger is concrete: embedding a document is the first operation too slow to
-hold a request open. That is when ingestion moves behind
+hold a request open — it is a network call to the gateway's BGE-M3
+([ADR-0013](decisions/0013-hosted-embeddings-and-reranking.md)), and it can wait
+for a slot or fail. That is when ingestion moves behind
 `enqueue ingest_document(document_id)`, gains the checksum-based idempotency
-from [diagrams/erd.md](diagrams/erd.md), and the embedding adapter is installed.
+from [diagrams/erd.md](diagrams/erd.md), and the first gateway code arrives:
+`adapters/gateway/client.py`, the embeddings adapter with its deterministic
+1024-dim fake, and the gateway settings.
+
+**`adapters/gateway/limiter.py` lands here too, not with voice.** It is a
+Redis-backed slot counter per gateway pool, and Redis arrives in this phase. The
+worker's embedding batches are the first traffic that will later compete with a
+live interview for the shared `llm` pool
+([ADR-0012](decisions/0012-zehnmind-gateway-with-pause-chunked-stt-and-sentence-tts.md)),
+so the limiter is written by the caller that needs it least urgently and is
+already proven when S11 needs it most. Batch the embeddings call — many chunks
+per request — from the first version.
+
+The other helpers follow the same rule, landing with the slice that first needs
+them: `domain/text/normalize.py` with S5, because the keyword half of hybrid
+search has to fold Uzbek apostrophes, and S9 reuses it for quote verification;
+`domain/interview/chunking.py`, `domain/interview/sentences.py` and
+`services/voice_pipeline.py` with S11, the voice slice.
 
 Deferring Redis this long is safe, with one thing noted so it is not a surprise:
 the live interview (S8) needs Redis for the session lock and the concurrency cap
@@ -293,14 +313,20 @@ then.
 
 ## One check worth doing this week, in any phase
 
-The project pins Python 3.14. FastAPI, SQLAlchemy and asyncpg are fine there.
-The risk is phase 6: Silero VAD needs PyTorch and faster-whisper needs
-CTranslate2, both native wheels on arm64 macOS.
+The project pins Python 3.14. FastAPI, SQLAlchemy and the Postgres drivers are
+fine there. The remaining native wheels are `onnxruntime` (Silero VAD only),
+`numpy` and `pypdf` on arm64 macOS.
 
-Confirm those publish wheels for 3.14 on this platform — one `uv pip download`,
-five minutes. If they do not, pinning 3.12 is a one-line change today; the same
-discovery in week three, with the deadline fixed, means building from source on
-an 8 GB machine.
+This got cheaper twice on 2026-11-27: `ctranslate2`, the dependency that would
+have needed a C++ build on an 8 GB machine, left the stack with
+[ADR-0011](decisions/0011-hosted-stt-and-tts-instead-of-local-inference.md);
+the embedder and the reranker left with
+[ADR-0013](decisions/0013-hosted-embeddings-and-reranking.md), so the worker
+image carries no native model runtime at all. Silero ships as an ONNX model
+rather than needing PyTorch. What is left is one
+`uv pip download` per package, five minutes. If a wheel is missing, pinning 3.12
+is a one-line change today; the same discovery in week three, with the deadline
+fixed, is a lost day.
 
 It is the cheapest risk in the project to retire and the most expensive to
 postpone, and it is independent of every phase above.

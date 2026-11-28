@@ -13,8 +13,8 @@ than it returns where a diagram is a one-off narrative.
 
 | Source | Defines | Consumed by |
 | --- | --- | --- |
-| [structurizr/workspace.dsl](structurizr/workspace.dsl) | The whole C4 model: 2 people, 3 systems, 9 containers, 23 components, every relationship | [c4.md](c4.md), Structurizr viewer |
-| [schema.dbml](schema.dbml) | 18 tables, 25 enum types, 32 foreign keys, and a note on every one of the 220 columns | [erd.md](erd.md), `dbml2sql`, dbdiagram.io |
+| [structurizr/workspace.dsl](structurizr/workspace.dsl) | The whole C4 model: 2 people, 3 systems, 8 containers, 29 components, every relationship | [c4.md](c4.md), Structurizr viewer |
+| [schema.dbml](schema.dbml) | 18 tables, 25 enum types, 32 foreign keys, and a note on every one of the 223 columns | [erd.md](erd.md), `dbml2sql`, dbdiagram.io |
 
 **Never edit the Mermaid between `<!-- BEGIN GENERATED -->` and
 `<!-- END GENERATED -->` markers.** It is overwritten on the next run. Edit the
@@ -98,7 +98,7 @@ for it — migrations stay hand-written and reviewed. For a laid-out visual,
 paste `schema.dbml` into <https://dbdiagram.io>.
 
 Every column carries a note saying what it holds and which part of the backend
-writes or reads it. Those compile into `COMMENT ON COLUMN` statements — 230 of
+writes or reads it. Those compile into `COMMENT ON COLUMN` statements — 223 of
 them — so the explanations reach the database itself and `\d+ users` in psql
 shows them. `check-model.sh` fails if a column is added without one.
 
@@ -115,16 +115,21 @@ them changes.
 - **Checked by DBML.** Every foreign key resolves to a table and column that
   exist, and `dbml2sql` refuses to compile when they do not.
 - Every container in `workspace.dsl` is a process in
-  [code-layout.md](../code-layout.md). Five processes plus three stores and the
-  migration job, no extras.
+  [code-layout.md](../code-layout.md). Four processes plus three stores and the
+  migration job, no extras — the speech process left with
+  [ADR-0011](../decisions/0011-hosted-stt-and-tts-instead-of-local-inference.md),
+  and since [ADR-0013](../decisions/0013-hosted-embeddings-and-reranking.md) the
+  worker holds no models either.
 - Every component in `workspace.dsl` is a directory under `backend/src/app/`.
   No relationship leaves a `Domain`-tagged component — that tag is what makes
   the fast test suite possible, so an outgoing arrow from one is a design
   regression, not a shortcut.
 - Every arrow in a **sequence** diagram crosses one layer boundary at a time:
-  `api → services → graphs/domain → adapters/repositories`. An arrow from the
-  WS endpoint straight to an adapter is only legal for `stt`/`tts`, which carry
-  bytes rather than decisions.
+  `api → services → graphs/domain → adapters/repositories`. The WS endpoint
+  reaches `stt`/`tts` only through `services/voice_pipeline`, the one service
+  that carries bytes rather than decisions: it closes pause-bounded chunks, cuts
+  the reply into sentences and cancels both on barge-in
+  ([ADR-0012](../decisions/0012-zehnmind-gateway-with-pause-chunked-stt-and-sentence-tts.md)).
 - Every table a sequence diagram writes to exists in `schema.dbml` with those
   columns.
 - Every field in a **LangGraph** state table is either in the checkpoint or in

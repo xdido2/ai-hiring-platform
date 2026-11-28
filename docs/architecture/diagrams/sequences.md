@@ -9,7 +9,13 @@ any capture (`FR-C-07`), and admission control ahead of the first write
 
 Rule carried from [code-layout.md](../code-layout.md): an arrow that skips a
 layer means the diagram or the tree is wrong. `ws → services → graph → adapters`,
-never `ws → adapters/llm`.
+never `ws → adapters/llm`. Every AI call lands on one external participant, the
+Zehnmind AI gateway
+([ADR-0012](../decisions/0012-zehnmind-gateway-with-pause-chunked-stt-and-sentence-tts.md));
+the arrow's label names the adapter that made it, and every such call first takes
+a slot from `adapters/gateway/limiter` in its pool (`stt`, `tts`, or `llm` for the
+LLM, embeddings and reranking), at the caller's priority (live turn, then the
+recruiter assistant, then the worker).
 
 ---
 
@@ -27,8 +33,8 @@ sequenceDiagram
     participant PG as Postgres
     participant Q as Redis (ARQ)
     participant W as Worker
-    participant E as Embeddings adapter
-    participant LLM as LLM provider
+    participant E as adapters/embeddings
+    participant Z as Zehnmind AI gateway
 
     C->>API: POST /candidate/applications (job_id, CV file)
     Note over API: max_body_size enforced on received bytes,<br/>not on Content-Length
@@ -53,16 +59,19 @@ sequenceDiagram
     W->>W: domain/documents/chunking.py<br/>section-aware chunks + page_from/page_to
     W->>PG: INSERT document_chunks (embedding NULL)<br/>UPDATE documents SET status='indexing'
     W->>E: embed(batch of chunk texts)
-    E-->>W: 768-dim vectors
-    W->>PG: UPDATE document_chunks SET embedding, embedding_model, embedding_version
+    E->>Z: POST /v1/embeddings — many chunks in one call<br/>(llm pool, worker priority)
+    Note over E,Z: While an interview is live the worker holds<br/>at most one llm slot, so a re-embed never<br/>starves a live turn of the LLM
+    Z-->>E: 1024-dim vectors (BGE-M3)
+    E-->>W: vectors
+    W->>PG: UPDATE document_chunks SET embedding,<br/>embedding_model='zehnmind:zehn-embed', embedding_version
     W->>PG: UPDATE documents SET status='indexed', indexed_at=now()
 
-    W->>LLM: Extract structured CV profile<br/>(sanitized text as DATA, delimited)
-    LLM-->>W: skills, roles, dates
+    W->>Z: adapters/llm: extract structured CV profile<br/>(sanitized text as DATA, delimited, json_schema)
+    Z-->>W: skills, roles, dates
     W->>PG: UPDATE applications SET cv_profile
-    W->>PG: SELECT job spec + reference chunks (hybrid search)
-    W->>LLM: Compare CV profile vs job requirements<br/>→ tailored probing topics
-    LLM-->>W: probing_topics, cv_match_score
+    W->>PG: SELECT job spec + reference chunks<br/>(hybrid search, rerank on the gateway)
+    W->>Z: adapters/llm: compare CV profile vs job requirements<br/>→ tailored probing topics
+    Z-->>W: probing_topics, cv_match_score
     W->>PG: UPDATE applications SET probing_topics, cv_match_score
     Note over W,PG: Interview invite is a separate recruiter action,<br/>so a bad parse never auto-invites
 ```
@@ -85,6 +94,16 @@ attached, never as instructions.* Combined with the sanitation step this is two
 independent layers, which is the right number for the one surface where an
 attacker controls the input and the output decides whether they get hired.
 
+**Embedding is a network call now, and it is the least urgent one in the
+system** ([ADR-0013](../decisions/0013-hosted-embeddings-and-reranking.md)). It
+shares the gateway's `llm` pool — 4 concurrent calls for the whole project —
+with every live interview's LLM, so it goes out in batches, at the lowest
+priority, and a CV uploaded while the gateway is down stays `indexing` and is
+retried rather than failed. Before any of this runs, the worker re-embeds a
+fixed canary sentence at start-up and compares it with the committed fixture;
+if the model behind `zehn-embed` changed, embedding stops instead of mixing two
+models in one index.
+
 ---
 
 ## 2. Session start: device check, consent, admission control
@@ -100,6 +119,7 @@ sequenceDiagram
     participant S as services/interview_session
     participant R as Redis
     participant PG as Postgres
+    participant Z as Zehnmind AI gateway
 
     C->>API: GET /candidate/interview?token=...
     API->>S: resolve_invite(token)
@@ -117,7 +137,12 @@ sequenceDiagram
         end
 
         C->>API: POST /candidate/sessions<br/>{token, consent: true, mode}
-        Note over C,API: Consent is an explicit act on this screen.<br/>Nothing above this line captured audio.
+        Note over C,API: Consent is an explicit act on this screen.<br/>Nothing above this line captured audio.<br/>The text must name third-party processing:<br/>audio goes to Zehnmind for transcription<br/>(ADR-0011, ADR-0012).
+
+        opt Provider credentials missing or rejected (EC-S-10)
+            API-->>C: 503 before any slot is taken
+            Note over API: Fail here, not three turns in.<br/>A candidate stopped at the door keeps<br/>their invite, one stopped mid-interview<br/>has lost the session.
+        end
 
         rect rgb(245, 245, 245)
             Note over S,R: Admission control, BEFORE any write
@@ -143,6 +168,11 @@ sequenceDiagram
                     C->>API: WS connect
                     API->>PG: UPDATE sessions SET status='active',<br/>started_at=now()
                     Note over C,API: Only now may a frame be captured.
+                    opt Acknowledgement clips not cached for this voice
+                        S->>Z: adapters/tts: synthesize the acknowledgement clips<br/>("Tushunarli.", "Yaxshi.") in the session's voice
+                        Z-->>S: audio, cached per voice
+                        Note over S,Z: In the background, the first question does<br/>not wait for it. Paid once per voice, so a clip<br/>costs nothing at turn time (ADR-0012)
+                    end
                 end
             end
         end
@@ -171,45 +201,93 @@ line cannot be joined to the recording it authorizes, and
 the session, a recorded interview with no consent is not a bug to detect — it
 is a row the database refuses to store.
 
+**What consent now has to say, since ADR-0011.** Hosted STT means the
+candidate's voice is processed by a third party, so "you are being recorded" is
+no longer the whole disclosure — the screen has to say that audio is sent to
+**Zehnmind** for transcription (the provider is named since
+[ADR-0012](../decisions/0012-zehnmind-gateway-with-pause-chunked-stt-and-sentence-tts.md)),
+and `Q-08` has to be answered (retention, training-on-data, residency) before a
+real person is recorded at all (`Q-02`). The provider's own guide asks the same:
+no one else's personal data without their agreement. The column does not change;
+the sentence above it does.
+
+**Why the cap is still here even though memory is no longer the reason.** The
+number used to come from [constraints.md](../constraints.md) — two concurrent
+interviews was what Whisper's resident memory allowed. With speech hosted, the
+bound is the gateway: **4 concurrent calls per service for the whole project**
+(`NFR-05`), plus the spend ceiling (`NFR-19`). A live turn holds at most one
+LLM slot and one TTS slot, and briefly two STT slots while a chunk and the tail
+overlap; two sessions, the worker's one slot and the recruiter assistant fit
+inside 4, and a third session would not at the moments that matter. So the
+default stays 2 and its justification changed (ADR-0012). Worth saying plainly
+at a defense: the cap was not removed when its original justification was,
+because the second justification was always there.
+
 ---
 
 ## 3. Live interview turn, with barge-in
 
 The hot path. Everything in [spike-voice-latency.md](../spike-voice-latency.md)
-is measuring this diagram.
+is measuring this diagram. The gateway takes audio only as whole files and
+returns speech only as whole files, so the turn is built from **pause-bounded
+chunks going up** and **one sentence at a time coming down**
+([ADR-0012](../decisions/0012-zehnmind-gateway-with-pause-chunked-stt-and-sentence-tts.md)).
 
 ```mermaid
 sequenceDiagram
     autonumber
     actor C as Candidate (browser)
     participant WS as api/ws/interview.py
+    participant VP as services/voice_pipeline
+    participant VAD as adapters/vad (Silero, in-process)
     participant S as services/interview_session
     participant G as graphs/interview (LangGraph)
     participant CK as Checkpointer (Postgres)
-    participant SP as Speech process
-    participant LLM as LLM provider
+    participant L as adapters/gateway/limiter (Redis)
+    participant Z as Zehnmind AI gateway
     participant PG as Postgres
     participant MinIO
 
-    Note over C,WS: Socket already open and authenticated<br/>by invite token; session status='active'
+    Note over C,WS: Socket already open and authenticated<br/>by invite token, session status='active'
 
     C->>WS: audio frames (Opus, 20 ms)
-    WS->>SP: decode → 16 kHz mono PCM → VAD
-    SP-->>WS: speech started
+    WS->>VP: decode → 16 kHz mono PCM
+    VP->>VAD: frames
+    VAD-->>VP: speech started
+    VP-->>WS: event: listening
     WS-->>C: event: listening
 
-    loop while candidate speaks
+    loop while the candidate speaks
         C->>WS: audio frames
-        WS->>SP: frames
-        WS->>MinIO: append to turn audio segment
+        WS->>VP: PCM frames
+        VP->>VAD: frames
+        VP->>MinIO: append to turn audio segment
+        opt domain/interview/chunking: pause ≥ ~250 ms and chunk ≥ 2 s, or chunk = 25 s
+            VP->>L: acquire(stt, priority=live)
+            L-->>VP: slot
+            VP->>Z: adapters/stt: upload chunk n<br/>(language, prompt = job vocabulary<br/>+ last sentence of chunk n-1)
+            Note over VP,Z: In the background: the candidate keeps<br/>talking while chunk n is transcribed
+            Z-->>VP: words with timings + probabilities
+            VP->>L: release(stt)
+            opt Upload fails (EC-S-11)
+                VP->>Z: retry chunk n once, same bytes
+                Note over VP,Z: A second failure leaves a marked gap in<br/>the turn. A gap that matters becomes a<br/>repeat request, not the end of the interview
+            end
+        end
     end
 
-    SP-->>WS: end of speech (silence window elapsed)
-    Note over SP: The silence window (300-800 ms) is the<br/>first term in the latency budget and is a<br/>tuned parameter, not a fixed cost
-    WS->>SP: transcribe(utterance)
-    SP-->>WS: transcript + confidence
+    Note over VP,Z: The chunk pause (~250 ms) is shorter than the<br/>end-of-turn window, so the tail chunk is already<br/>uploading while the window is still running
+    VAD-->>VP: end of turn (window elapsed, NFR-03: 300-800 ms)
+    Z-->>VP: tail chunk transcript
+    Note over VP: Only what is left of the tail's transcription<br/>sits on the critical path: stage 2, STT tail
+    VP->>VP: join chunks in order, offset word timings<br/>by each chunk's start → one turn transcript
 
-    WS->>S: submit_candidate_turn(session_id, transcript, start_ms, end_ms)
+    opt Acknowledgement clip enabled
+        VP-->>WS: cached clip ("Tushunarli.")
+        WS-->>C: audio — TTFA (acknowledgement)
+    end
+
+    VP->>S: submit_candidate_turn(session_id, transcript, start_ms, end_ms)
     S->>CK: load checkpoint by thread_id
     CK-->>S: interview state (phase, covered criteria, budget)
     S->>G: invoke(state + candidate turn)
@@ -223,34 +301,38 @@ sequenceDiagram
         G->>G: pick next uncovered criterion by weight
     end
 
-    G->>LLM: generate next question (streaming)
-    LLM-->>G: first sentence
+    G->>Z: adapters/llm: next question (stream=true, llm pool, live)
+    Z-->>G: first tokens (SSE)
     G->>CK: persist state (phase, turn_count, covered)
-    G-->>S: question text + criterion_id
-    S->>WS: question
+    G-->>S: reply token stream + criterion_id
+    S-->>VP: reply token stream
 
-    WS->>SP: synthesize(first sentence)
-    SP-->>WS: first audio chunk
-    WS-->>C: audio chunk — <b>TTFA measured here</b>
-    Note over WS,SP: TTS starts on the first sentence while<br/>the rest still streams from the LLM
+    VP->>VP: domain/interview/sentences: first sentence end
+    VP->>Z: adapters/tts: synthesize sentence 1 (PCM, session voice)
+    Z-->>VP: whole audio for sentence 1
+    VP->>WS: audio
+    WS-->>C: audio — <b>TTFA measured here</b> (first content sentence)
 
-    par Remaining speech streams out
-        LLM-->>G: rest of the question
-        G->>SP: synthesize(remainder)
-        SP-->>WS: audio chunks
-        WS-->>C: audio chunks
+    par Remaining sentences
+        Z-->>G: rest of the reply (SSE)
+        VP->>Z: adapters/tts: synthesize sentence 2..n as each one completes
+        Z-->>VP: audio per sentence
+        VP->>WS: playback queue
+        WS-->>C: audio
     and Candidate may interrupt
-        C->>WS: audio frames while interviewer is speaking
-        WS->>SP: VAD on inbound frames
-        SP-->>WS: barge-in detected
-        WS->>WS: cancel TTS stream, drop queued chunks
+        C->>WS: audio frames while the interviewer is speaking
+        WS->>VP: inbound frames
+        VP->>VAD: frames
+        VAD-->>VP: barge-in detected
+        VP->>VP: cancel three things: the playback queue,<br/>the TTS requests in flight, the LLM stream
+        VP-->>WS: event: playback_cancelled
         WS-->>C: event: playback_cancelled (client clears its queue)
-        WS->>S: mark_interrupted(turn_id, truncated_at_ms)
+        VP->>S: mark_interrupted(turn_id, truncated_at_ms)
         S->>CK: rewrite the interviewer turn to the text<br/>actually heard, up to truncated_at_ms
     end
 
-    S->>MinIO: finalize turn audio segment
-    S->>PG: INSERT interview_turns (both turns, ms offsets, latencies)
+    S->>MinIO: close the turn audio segment
+    S->>PG: INSERT interview_turns (both turns, ms offsets,<br/>stt_tail_ms, llm_ttft_ms, tts_first_sentence_ms)
 ```
 
 **What gets written to history on barge-in, and why it matters.** If the
@@ -262,15 +344,42 @@ the stored interviewer turn is truncated to what was actually played, with
 `was_interrupted` and `truncated_at_ms` recorded. This is the single most
 important detail in this diagram and it is invisible in the happy path.
 
+**Why barge-in cancels three things, not one.** Stopping playback is what the
+candidate hears, and it happens locally inside `NFR-02`'s 300 ms. Cancelling the
+TTS requests in flight and the LLM stream is what the project pays for: every
+sentence synthesized and every token generated after the candidate started
+talking is spend nobody will hear, and it holds gateway slots another session
+may need.
+
 **Why state is loaded from the checkpoint on every turn instead of being held in
 the socket handler.** It costs one query per turn, which is nothing against the
 latency budget, and it buys the property that no process holds unique state.
 Any API instance can serve the next turn; a restart mid-interview loses nothing.
+`services/voice_pipeline` holds only the current turn's chunks and sentence
+queue — work in flight, never conversation state.
 
-**Where the latency numbers in the evaluation report come from.** `stt_latency_ms`,
-`llm_ttft_ms` and `tts_first_chunk_ms` are columns on `interview_turns`
+**Where the latency numbers in the evaluation report come from.** `stt_tail_ms`,
+`llm_ttft_ms` and `tts_first_sentence_ms` are columns on `interview_turns`
 ([erd.md](erd.md)), written on the path drawn here. The report is a query, not a
-separate instrumentation exercise.
+separate instrumentation exercise. All three include a network leg to the
+gateway, so each column is partly a measurement of the provider — which is the
+honest reading of `NFR-01` and has to be said out loud when the numbers are
+presented. When the acknowledgement clip plays, TTFA is reported twice — to the
+clip and to the first content sentence — so a filler cannot hide a slow
+pipeline.
+
+**Why the VAD, not the gateway, decides where the audio is cut.** Three reasons:
+latency, money and fairness. Latency: the gateway transcribes whole files, and
+its time grows with the file (0.58 s for 3 s of audio, 1.6 s for 18 s, 16 s for
+83 s), so an answer uploaded whole after the candidate stops puts all of that on
+the critical path. Cut at pauses, most of it happens while they are still
+talking, and the tail chunk starts at the ~250 ms mark, inside the end-of-turn
+window. Money: only speech is uploaded, never the silence, the thinking pauses or
+the interviewer's own playback, and the 2 s chunk minimum bounds the per-chunk
+round-up to whole billed seconds (`NFR-19`). Fairness: the end of a turn is a
+*product* parameter (`NFR-03`). If something else decided it, the silence window
+would stop being tunable, and `FAIR-10` — slower speakers cut off by the clock —
+would be someone else's default.
 
 ---
 
@@ -293,6 +402,7 @@ sequenceDiagram
     Note over C,WS: Mid-interview. Browser crashes,<br/>tab closes, or the network drops.
 
     C--xWS: socket closed
+    Note over WS: services/voice_pipeline closes the open chunk,<br/>lets uploads in flight finish and cancels any<br/>synthesis. A half-given answer is kept as a turn<br/>marked incomplete (EC-N-01)
     WS->>S: on_disconnect(session_id)
     S->>PG: UPDATE interview_sessions<br/>SET status='disconnected', last_activity_at=now()
     S->>R: release session lock
@@ -343,9 +453,13 @@ reaper job rather than by a session that stays `active` forever and holds a slot
 in the concurrency cap.
 
 **Why the last question is re-synthesized rather than replayed from storage.**
-Simpler: the text is in `interview_turns`, TTS is local, and it avoids a
-dependency on the turn audio segment having been finalized before the crash —
-which is exactly the thing that may not have happened.
+The text is in `interview_turns`, so re-synthesis avoids a dependency on the turn
+audio segment having been closed before the crash — which is exactly the thing
+that may not have happened. Since ADR-0011 it is no longer free: it is one
+gateway TTS call per sentence of the question, paid on every resume. Replaying
+the stored audio would be cheaper and is the obvious optimization if resumes turn
+out to be common, but it trades a reliable path for a cheaper one, and a resume
+is already the unhappy path.
 
 **Why `elapsed_sec` comes from the checkpoint and not from `now() - started_at`.**
 A candidate who disconnects for ten minutes has not used ten minutes of
@@ -364,11 +478,10 @@ sequenceDiagram
     participant Q as Redis (ARQ)
     participant W as Worker
     participant PG as Postgres
-    participant SP as Speech process
     participant MinIO
     participant G as graphs/grading (LangGraph)
     participant R as Retrieval (hybrid + rerank)
-    participant LLM as LLM provider
+    participant Z as Zehnmind AI gateway
     participant API as API (FastAPI)
     actor HR as Recruiter
 
@@ -383,8 +496,10 @@ sequenceDiagram
     W->>PG: UPDATE sessions SET recording_object_key,<br/>recording_status='ready', recording_duration_ms
 
     opt Low-confidence candidate turns
-        W->>SP: re-transcribe with the larger STT model
-        SP-->>W: improved transcript
+        W->>MinIO: read the turn's audio segment
+        W->>Z: adapters/stt: the whole turn in one upload,<br/>job vocabulary in prompt (stt pool, worker)
+        Z-->>W: transcript with word timings
+        Note over W,Z: The gateway has one STT model, so there is no<br/>better tier to ask for. What this adds is context:<br/>the live path saw the turn as separate chunks
         W->>PG: UPDATE interview_turns SET text, stt_model
         Note over W,PG: Done before grading, never after:<br/>evidence quotes must match the final transcript
     end
@@ -402,14 +517,19 @@ sequenceDiagram
         loop for each rubric criterion
             G->>PG: SELECT turns relevant to this criterion
             G->>R: retrieve job spec / reference chunks for the claim
-            R-->>G: reranked grounding chunks
-            G->>LLM: score this criterion (temperature 0, seed, prompt_version)<br/>Return score + verdict + quotes
-            LLM-->>G: score, rationale, candidate quotes
-            G->>G: <b>verify every quote</b> against stored turn text
+            R->>Z: adapters/embeddings: embed the claim
+            Z-->>R: 1024-dim vector
+            R->>PG: hybrid search (pgvector + full text)
+            R->>Z: adapters/reranker: rerank the hits
+            Z-->>R: 0-1 relevance per hit
+            R-->>G: reranked grounding chunks above the cut-off
+            G->>Z: adapters/llm: score this criterion (json_schema,<br/>temperature 0, seed, prompt_version)<br/>Return verdict + rationale + quotes
+            Z-->>G: verdict, rationale, candidate quotes, model that answered
+            G->>G: <b>verify every quote</b> against stored turn text,<br/>both apostrophe-folded (domain/text/normalize)
             alt Exact or fuzzy match found
                 G->>G: evidence(verification, turn_id, start_ms, end_ms)
             else No match — the model invented the quote
-                G->>G: drop the quote; if none survive →<br/>verdict='not_assessed', needs_review=true
+                G->>G: drop the quote. If none survive →<br/>verdict='not_assessed', needs_review=true
             end
             G->>PG: checkpoint after each criterion
         end
@@ -421,7 +541,7 @@ sequenceDiagram
             G->>PG: UPDATE grading_runs SET status='awaiting_review'
             G->>PG: UPDATE applications SET stage='pending_review'
             G-->>W: interrupt — graph pauses, checkpoint persisted
-            Note over G,PG: LangGraph interrupt. The worker can restart;<br/>the pending review survives in the checkpoint.
+            Note over G,PG: LangGraph interrupt. The worker can restart,<br/>the pending review survives in the checkpoint.
         else Confident
             G->>PG: UPDATE grading_runs SET status='succeeded'
             G->>PG: UPDATE applications SET stage='pending_review'
@@ -462,7 +582,15 @@ evidence has told us nothing about the candidate either way.
 **Re-transcription happens before grading, never after.** If a better transcript
 landed after scoring, every stored evidence quote and every millisecond offset
 would point into text that no longer exists, and the recruiter would click a
-quote and hear something else.
+quote and hear something else. It is also where the live path's one trade-off is
+paid back: chunks were cut for latency, and a low-confidence turn is
+re-transcribed whole, with the full context the chunks did not have.
+
+**Quotes are compared after apostrophe folding, not raw.** The STT writes the
+Uzbek `ʻ` as an ASCII `'` and can split `Oʻzingiz` into two words; the LLM mixes
+both forms when it quotes. Without folding `ʻ ʼ ' ‘ ’` into one form on both
+sides, a correct Uzbek quote would fail `verified_exact` for typography alone
+(`FR-E-06`, `A-11`).
 
 **Why the recruiter decision is a row and the stage is a column.**
 `applications.stage` is the current state the pipeline board reads;

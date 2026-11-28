@@ -205,9 +205,9 @@ Table jobs {
   title text [not null, note: 'Shown to the candidate on the application page and at the top of every scorecard.']
   description text [note: 'Short free-text summary. The full specification is uploaded separately as a document with kind = job_spec, because only an uploaded document gets chunked and embedded for retrieval.']
   status job_status [not null, default: 'draft', note: 'Intake gate. Only open accepts new applications; paused blocks new ones while letting issued invites run; closed is terminal. Checked by the application service before insert.']
-  interview_language interview_language [not null, note: 'Drives three choices at once: which STT model loads, which TTS voice speaks, and which language the prompts use. Snapshotted into the session so it cannot move mid-interview.']
+  interview_language interview_language [not null, note: 'Drives three choices at once: the language field sent with every STT chunk, which TTS voice speaks, and which language the prompts use. Snapshotted into the session so it cannot move mid-interview. A language is only offered in voice mode once its WER has been measured (NFR-14), which since ADR-0011 is a question about provider coverage rather than about what fits in memory. On the Zehnmind gateway (ADR-0012) Uzbek is the best-covered language - native voices and punctuated transcripts - and the primary demo language (Q-05); English and Russian are spoken by Uzbek voices and come back unpunctuated.']
   interview_mode interview_mode [not null, default: 'voice', note: 'voice runs the full speech pipeline; text is the documented fallback when a candidate has no working microphone, so a hardware failure does not count against them.']
-  interviewer_voice_id text [note: 'TTS voice id for the speech process. NULL in text mode, where nothing is synthesized.']
+  interviewer_voice_id text [note: 'Built-in voice id on the Zehnmind gateway, sevara when unset (ADR-0012). NULL in text mode, where nothing is synthesized. Provider-scoped by nature: a voice id is meaningless without knowing whose catalogue it came from, so a provider change invalidates these values rather than migrating them. Only built-in voices: cloned voices are not used.']
   interviewer_persona text [note: 'Prompt fragment describing tone and register. Lets one job sound formal and another friendly without forking the prompt template.']
   max_turns smallint [not null, note: 'Hard ceiling on the turn loop, counted down in domain/interview/machine.py. Without it a talkative candidate and a curious model can run forever. CHECK between 1 and 60.']
   max_duration_sec integer [not null, note: 'Wall-clock ceiling, enforced alongside max_turns so a single very long answer cannot blow the budget. CHECK between 60 and 5400.']
@@ -311,9 +311,9 @@ Table document_chunks {
   page_from integer [note: 'Citation target, so the UI can say which page a quote came from.']
   page_to integer [note: 'End page for a chunk that spans a page break.']
   section_path text [note: 'Breadcrumb such as "Experience > Acme Corp". Restores the context a bare chunk loses, which measurably improves both retrieval and how the model reads the quote.']
-  embedding "vector(768)" [note: 'Vector half of hybrid search. NULL until the worker embeds the chunk, because chunking is cheap and embedding is the expensive part on an 8 GB host. hnsw index with vector_cosine_ops.']
-  embedding_model text [note: 'Which model produced this vector. Mixing models inside one index silently destroys recall, so the column exists to make the mix detectable.']
-  embedding_version smallint [note: 'Bumped when the model or the chunking strategy changes, so a re-embed can be driven by version instead of by re-uploading the corpus.']
+  embedding "vector(1024)" [note: 'Vector half of hybrid search. 1024 dimensions because the model is BGE-M3, served by the gateway as zehn-embed (ADR-0013). NULL until the worker embeds the chunk: chunking is local and deterministic, embedding is a network call into the shared llm slot pool. hnsw index with vector_cosine_ops.']
+  embedding_model text [note: 'Which model produced this vector, stored as provider:model (zehnmind:zehn-embed). Mixing models inside one index silently destroys recall, so the column exists to make the mix detectable. The vendor can change the model behind a stable name; the drift canary in ADR-0013 (a committed fixture, not a table) is what notices.']
+  embedding_version smallint [note: 'Bumped when the model or the chunking strategy changes, or when the drift canary trips, so a re-embed can be driven by version instead of by re-uploading the corpus. The canary fixture is regenerated on the same bump.']
   created_at timestamptz [not null, default: `now()`, note: 'Chunk creation time, which is when ingestion committed - not when embedding finished.']
 
   indexes {
@@ -321,10 +321,12 @@ Table document_chunks {
   }
 
   Note: '''
-  embedding is nullable on purpose. Chunking is cheap and deterministic;
-  embedding is the expensive part on an 8 GB host. Splitting them lets
-  ingestion commit chunks and enqueue embedding separately, and lets a model
-  change re-embed by version instead of re-uploading the corpus.
+  embedding is nullable on purpose. Chunking is local and deterministic;
+  embedding is a network call to the gateway (ADR-0013) that can fail or wait
+  for a slot. Splitting them lets ingestion commit chunks and enqueue embedding
+  separately, retries a gateway outage without losing the upload, and lets a
+  model change re-embed by version instead of re-uploading the corpus. The
+  worker sends many chunks per embeddings call, never one call per chunk.
 
   HNSW rather than IVFFlat: IVFFlat needs a populated table to pick a useful
   list count, and this corpus starts empty and grows per job. The index is not
@@ -388,7 +390,9 @@ Table interview_sessions {
   reconnect_count smallint [not null, default: 0, note: 'How many times the socket dropped and resumed. A quality signal, and the number that makes a "the connection failed, do not hold it against me" complaint checkable.']
   llm_prompt_tokens integer [not null, default: 0, note: 'Prompt tokens spent on interview turns so far. Accumulated per turn so the ceiling in NFR-19 can be checked before the next call rather than discovered on the invoice.']
   llm_completion_tokens integer [not null, default: 0, note: 'Completion tokens spent on interview turns so far.']
-  llm_cost_usd numeric(10,6) [not null, default: 0, note: 'Running provider spend for this interview. When it crosses the configured ceiling the graph routes to wrap_up instead of asking another question - a ceiling that is not recorded cannot be enforced. numeric, never float: this is money.']
+  stt_billed_seconds integer [not null, default: 0, note: 'STT seconds billed so far, summed from the usage.seconds the gateway returns per chunk. Not audio length: every chunk is rounded up to a whole second (ADR-0012), so pause-chunking costs up to a second per chunk and only the billed figure bounds the spend NFR-19 asks for.']
+  tts_characters integer [not null, default: 0, note: 'Characters sent to TTS so far, counted by us per sentence before the call. The gateway reports no TTS usage, so this counter is the only record of the third billing unit.']
+  provider_cost_usd numeric(10,6) [not null, default: 0, note: 'Running gateway spend for this interview across all three units - LLM tokens, STT billed seconds, TTS characters - priced from configuration (prices pending Q-16). When it crosses the configured ceiling the graph routes to wrap_up instead of asking another question - a ceiling that is not recorded cannot be enforced, and one that counts only the LLM does not satisfy NFR-19. numeric, never float: this is money.']
   recording_object_key text [note: 'MinIO key of the mixed session recording, written by the worker once the interview ends.']
   recording_status recording_status [not null, default: 'pending', note: 'Finalize pipeline state. The player stays disabled until it is ready; failed is what makes a lost recording visible instead of silently absent.']
   recording_duration_ms integer [note: 'Length of the mixed recording. Lets the player render a timeline before the audio is fetched.']
@@ -415,19 +419,20 @@ Table interview_turns {
   session_id uuid [not null, note: 'Parent session. Cascade delete.']
   turn_index smallint [not null, note: 'Monotonic position in the conversation. Unique per session, so a retried write cannot produce two turn 7s.']
   speaker turn_speaker [not null, note: 'interviewer, candidate or system. Stored per row instead of inferred, which is what removes the need for speaker diarization on the audio - the segments are already labelled.']
-  text text [note: 'The transcript for a candidate turn, or the generated question for an interviewer turn. This is the text the grader quotes from.']
+  text text [note: 'The transcript for a candidate turn - the ordered join of its pause-bounded chunks (ADR-0012) - or the generated question for an interviewer turn. This is the text the grader quotes from, and quote verification matches against it after domain/text/normalize.py folds the Uzbek apostrophe variants into one form.']
   started_ms integer [not null, note: 'Offset from session start in milliseconds, never wall clock. Keeps a quote clickable after the recording is re-encoded or re-mixed.']
   ended_ms integer [note: 'End offset. CHECK ended_ms >= started_ms.']
   truncated_at_ms integer [note: 'Where barge-in cut playback. The candidate interrupted, so the interviewer audio after this point was never actually heard and must not be quoted as if it were.']
   was_interrupted boolean [not null, default: false, note: 'Whether this turn was cut short by barge-in. Read by the grader, which should not treat a half-delivered question as asked.']
   flags jsonb [not null, default: `'{}'`, note: 'Degradations recorded on this turn, as a flat object of true keys. Known keys: language_mismatch (EC-B-06, candidate answered in another language), unintelligible (EC-S-01, STT returned nothing usable), fallback_question (EC-S-04, the model failed and a fixed rubric question was used), tts_degraded (EC-S-07, delivered as text), audio_missing (EC-D-01, object storage was down and only the transcript survived), safety_block (EC-S-08). Without these, a degraded interview looks identical to a clean one at review time, and the grader cannot discount a turn it should not trust. jsonb rather than columns because the list grows with every new failure mode; a gin index makes "show me degraded interviews" one query.']
   audio_object_key text [note: 'MinIO key of the per-turn audio segment. Per-turn objects exist because labelled segments are what let the system skip diarization; see erd.md open question on whether they survive after the mix.']
+  words jsonb [note: 'Word timings and probabilities from the gateway, one entry per word, offset from each chunk start to milliseconds from session start. What evidence.start_ms and end_ms are resolved from once a quote is re-located in text, so a clickable quote lands on the sentence rather than on the turn (FR-G-03). NULL for interviewer and system turns.']
   criterion_id uuid [note: 'Which rubric criterion this question was probing. This is what makes rubric coverage measurable: a criterion with no turn pointing at it was never asked, and must be scored not_assessed.']
-  stt_confidence numeric(5,4) [note: 'Recognition confidence. A low value is a reason to ask for a repeat rather than to score a misheard answer.']
-  stt_model text [note: 'Which STT model produced this transcript. Needed to interpret a WER measurement after a model change.']
-  stt_latency_ms integer [note: 'Transcription time for this turn. Part of the per-turn latency budget the spike measures.']
-  llm_ttft_ms integer [note: 'Time to first token from the LLM. The dominant term in perceived response delay, measured against the 1.2 s conversational threshold.']
-  tts_first_chunk_ms integer [note: 'Time to the first synthesized audio chunk. Together with the two above it decomposes a slow turn into which stage was actually slow.']
+  stt_confidence numeric(5,4) [note: 'Recognition confidence, aggregated from the per-word probability the gateway returns on every chunk; the per-word values stay in words. A low value is a reason to ask for a repeat rather than to score a misheard answer (EC-S-02).']
+  stt_model text [note: 'Which STT model produced this transcript, stored as provider:configured-id (zehnmind:zehn-whisper), because the STT response does not echo a model. Needed to interpret a WER measurement after a model change: the provider can change the model behind a stable name - the same silent-drift risk FAIR-15 names for the LLM. A bare model name would make a published WER number uninterpretable a month later.']
+  stt_tail_ms integer [note: 'Stage 2 of the turn budget: from the end-of-turn decision to the tail chunk transcript. Earlier chunks transcribe while the candidate is still talking, so only the tail is on the critical path (ADR-0012). If this grows with answer length, chunking is not working.']
+  llm_ttft_ms integer [note: 'Time to the first token from the LLM, the start of stage 3. The stage ends at the first complete sentence, which is what TTS can act on; TTFT is recorded because it is the part the provider controls.']
+  tts_first_sentence_ms integer [note: 'Stage 4: from the first complete sentence reaching TTS to its synthesized audio. The gateway returns whole files, not chunks (ADR-0012), so this is one sentence of synthesis time. Together with the two above it decomposes a slow turn into which stage was actually slow.']
   created_at timestamptz [not null, default: `now()`, note: 'Row write time, which is not the same as started_ms - one is wall clock, the other is position in the recording.']
 
   indexes {
@@ -445,7 +450,7 @@ Table grading_runs {
   thread_id text [unique, note: 'Checkpoint thread for the grading graph, so a run interrupted for human review can resume where it paused.']
   attempt smallint [not null, default: 1, note: 'Retry counter. Distinguishes a transient failure that was retried from a genuinely unstable grader.']
   transcript_checksum text [note: 'Hash of the transcript this run read. If it differs from the current transcript, the scorecard is stale and must not be shown as current.']
-  llm_model text [note: 'Exact model that produced the scores. A consistency measurement across model versions is meaningless without it.']
+  llm_model text [note: 'Exact model that produced the scores, taken from the model field of the response rather than from the request: a request for glm-5.3-flash came back labelled glm-5.2-private (ADR-0012). A consistency measurement across model versions is meaningless without it.']
   prompt_version text [note: 'Which prompt template was used. Changing the prompt changes the scores, so the version is part of the idempotency key.']
   temperature numeric(3,2) [note: 'Sampling temperature, 0 for reproducibility. Recorded because a reproducibility claim with an unrecorded temperature is not a claim.']
   seed integer [note: 'Sampling seed where the provider supports it. The remaining honest gap: a hosted API can still be non-deterministic, which the ADR states plainly.']
@@ -453,9 +458,9 @@ Table grading_runs {
   recommendation grading_recommendation [note: 'advance, reject or borderline. The AI output is a recommendation plus evidence, never a decision - the stage only moves through review_decisions.']
   summary text [note: 'Short narrative for the top of the scorecard. Must not contain a claim that no criterion_scores row supports. The bullet points that used to live here as jsonb are now rows in run_highlights, so each one reaches evidence through a score.']
   error text [note: 'Failure message when status is failed. Visible to the recruiter, because a scorecard that is simply missing is worse than one that says why.']
-  llm_prompt_tokens integer [not null, default: 0, note: 'Prompt tokens this run consumed. With the session counters it gives the full per-candidate spend that NFR-19 bounds.']
+  llm_prompt_tokens integer [not null, default: 0, note: 'Prompt tokens this run consumed, embeddings and rerank tokens included - they draw from the same gateway pool and are reported the same way. With the session counters it gives the full per-candidate spend that NFR-19 bounds.']
   llm_completion_tokens integer [not null, default: 0, note: 'Completion tokens this run consumed.']
-  llm_cost_usd numeric(10,6) [not null, default: 0, note: 'Provider spend for this grading run. A retry that exceeds the per-application ceiling fails the run rather than spending past it.']
+  provider_cost_usd numeric(10,6) [not null, default: 0, note: 'Gateway spend for this grading run: the LLM calls plus the embeddings and rerank calls of reference checks, priced from configuration (prices pending Q-16). A retry that exceeds the per-application ceiling fails the run rather than spending past it.']
   started_at timestamptz [note: 'When the worker picked the job up.']
   finished_at timestamptz [note: 'When it finished. The difference is the grading cost figure reported in the defence.']
 
@@ -615,7 +620,7 @@ Table assistant_messages {
   role message_role [not null, note: 'user or assistant. Replays the thread as prompt history on the next question.']
   content text [not null, note: 'Message text. For an assistant message this is the answer the recruiter reads.']
   citations jsonb [note: 'What the answer was based on: turn_id plus start_ms, or chunk_id. The assistant is held to the same standard as the grader - an answer with no citation is not trustworthy, and this column is what the UI renders as a source link.']
-  modality message_modality [not null, default: 'text', note: 'Whether the recruiter typed or spoke. Voice goes through the same speech process as the interview, which is why the column exists at all.']
+  modality message_modality [not null, default: 'text', note: 'Whether the recruiter typed or spoke. Voice goes through the same gateway STT and TTS as the interview, reached from the worker rather than from the live socket and at a lower slot priority, which is why the column exists at all.']
   audio_object_key text [note: 'MinIO key of the spoken answer, when modality is voice.']
   latency_ms integer [note: 'End-to-end answer time. The assistant has a looser budget than the interview, but it is still measured rather than assumed.']
   created_at timestamptz [not null, default: `now()`, note: 'Ordering key within the thread.']
