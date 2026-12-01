@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends
 
-from app.api.v1 import auth, jobs, pipeline
+from app.api.v1 import assistant, auth, jobs, pipeline
 from app.deps import get_staff
 
 router = APIRouter()
@@ -19,4 +19,5 @@ staff = APIRouter(dependencies=[Depends(get_staff)])
 staff.include_router(auth.router)
 staff.include_router(jobs.router)
 staff.include_router(pipeline.router)
+staff.include_router(assistant.router)
 router.include_router(staff)
