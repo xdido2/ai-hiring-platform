@@ -16,7 +16,7 @@ the deadline:
 | Cut | Why it is safe to leave out |
 | --- | --- |
 | Voice mode of the recruiter assistant | The chat assistant answers the same grounded questions; voice is transport over it |
-| TTS voice catalogue and preview endpoints | The job form offers omnivoice's built-in Uzbek voices as a fixed list |
+| Live TTS voice catalogue endpoint | The job form offers omnivoice's 22 built-in voices as a fixed list, each with a play button |
 | Side-by-side candidate comparison | The pipeline already ranks by score; the scorecard shows every criterion with evidence |
 | Evaluation and voice-simulation CLI | The numbers it measured are kept in [eval/report.md](eval/report.md) |
 | Embedding drift canary, Prometheus `/metrics` | Operational extras, not part of the product flow |

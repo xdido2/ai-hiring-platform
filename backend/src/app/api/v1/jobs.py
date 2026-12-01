@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import uuid
 
-from fastapi import APIRouter, status
+from fastapi import APIRouter, Request, Response, status
 
 from app.api.v1.schemas.jobs import (
     JobCreate,
@@ -16,14 +16,18 @@ from app.api.v1.schemas.jobs import (
     RubricUpdate,
 )
 from app.deps import (
+    ProvidersDep,
     RecruiterDep,
+    RedisDep,
     RequestMetaDep,
     SessionDep,
     StaffDep,
 )
-from app.domain.enums import JobStatus
+from app.domain.enums import InterviewLanguage, JobStatus
+from app.security.ratelimit import hit
 from app.services import jobs as job_service
 from app.services import rubrics as rubric_service
+from app.services import voices as voice_service
 
 router = APIRouter(tags=["jobs"])
 
@@ -120,4 +124,32 @@ async def activate_rubric(
 ) -> RubricOut:
     return RubricOut.model_validate(
         await rubric_service.activate_rubric(db, principal, rubric_id, meta)
+    )
+
+
+@router.get("/voices/{voice_id}/preview", response_class=Response)
+async def preview_voice(
+    voice_id: str,
+    request: Request,
+    principal: StaffDep,
+    providers: ProvidersDep,
+    redis: RedisDep,
+    language: InterviewLanguage = InterviewLanguage.uz,
+) -> Response:
+    """A short fixed sentence in this voice, as WAV, for the job form's play button.
+
+    Cached per (voice, language); only a cache miss counts against the
+    caller's hourly limit, because only a miss reaches the provider.
+    """
+    cache: voice_service.PreviewCache | None = getattr(request.app.state, "voice_previews", None)
+    if cache is None:
+        cache = {}
+        request.app.state.voice_previews = cache
+    if (voice_id, language.value) not in cache:
+        await hit(
+            redis, bucket="voice-preview", key=str(principal.user_id), limit=40, window_sec=3600
+        )
+    wav = await voice_service.preview(providers, cache, voice_id, language)
+    return Response(
+        content=wav, media_type="audio/wav", headers={"Cache-Control": "private, max-age=600"}
     )

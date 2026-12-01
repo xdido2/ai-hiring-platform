@@ -1,6 +1,10 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useForm, useWatch } from "react-hook-form";
 import { useTranslation } from "react-i18next";
+import { useEffect, useRef, useState } from "react";
+import { toast } from "sonner";
+import { Play, Square } from "lucide-react";
+import { fetchVoicePreview } from "@/api/staff";
 import { z } from "zod";
 import type { InterviewLanguage, InterviewMode, Job, JobInput } from "@/api/types";
 import { Button } from "@/components/ui/button";
@@ -67,6 +71,8 @@ export function JobForm({ job, readOnly, pending, submitLabel, onSubmit, error }
   const { t } = useTranslation();
   const form = useForm<Values>({ resolver: zodResolver(schema), values: toValues(job), resetOptions: { keepDirtyValues: true } });
   const mode = useWatch({ control: form.control, name: "interview_mode" });
+  const language = useWatch({ control: form.control, name: "interview_language" });
+  const voiceId = useWatch({ control: form.control, name: "interviewer_voice_id" });
   const errors = form.formState.errors;
 
   return (
@@ -126,13 +132,16 @@ export function JobForm({ job, readOnly, pending, submitLabel, onSubmit, error }
           </Field>
           <Field label={t("jobs.form.voice")}>
             {(id) => (
-              <Select id={id} disabled={mode === "text" || !!readOnly} {...form.register("interviewer_voice_id")}>
-                {VOICES.map((v) => (
-                  <option key={v} value={v}>
-                    {v.charAt(0).toUpperCase() + v.slice(1)}
-                  </option>
-                ))}
-              </Select>
+              <div className="flex items-center gap-2">
+                <Select id={id} className="min-w-0 flex-1" disabled={mode === "text" || !!readOnly} {...form.register("interviewer_voice_id")}>
+                  {VOICES.map((v) => (
+                    <option key={v} value={v}>
+                      {v.charAt(0).toUpperCase() + v.slice(1)}
+                    </option>
+                  ))}
+                </Select>
+                <VoicePreviewButton voiceId={voiceId} language={language} disabled={mode === "text"} />
+              </div>
             )}
           </Field>
         </div>
@@ -156,5 +165,66 @@ export function JobForm({ job, readOnly, pending, submitLabel, onSubmit, error }
         </div>
       )}
     </form>
+  );
+}
+
+// Samples already fetched in this tab, per voice and language (object URLs).
+const heard = new Map<string, string>();
+
+/** Plays a fixed sentence in the chosen voice, in the job's interview language. */
+function VoicePreviewButton({ voiceId, language, disabled }: { voiceId: string; language: string; disabled: boolean }) {
+  const { t } = useTranslation();
+  const [state, setState] = useState<"idle" | "loading" | "playing">("idle");
+  const audio = useRef<HTMLAudioElement | null>(null);
+
+  // A new voice or language stops the old sample; leaving the form stops it too.
+  useEffect(() => {
+    return () => {
+      audio.current?.pause();
+      audio.current = null;
+      setState("idle");
+    };
+  }, [voiceId, language]);
+
+  async function toggle() {
+    if (state === "playing") {
+      audio.current?.pause();
+      setState("idle");
+      return;
+    }
+    const key = `${voiceId}:${language}`;
+    try {
+      let url = heard.get(key);
+      if (!url) {
+        setState("loading");
+        url = URL.createObjectURL(await fetchVoicePreview(voiceId, language));
+        heard.set(key, url);
+      }
+      const el = new Audio(url);
+      audio.current = el;
+      el.onended = () => setState("idle");
+      await el.play();
+      setState("playing");
+    } catch (err) {
+      setState("idle");
+      toast.error(t("jobs.form.voicePreviewFailed"));
+      console.warn(err);
+    }
+  }
+
+  const label = state === "playing" ? t("jobs.form.voicePreviewStop") : t("jobs.form.voicePreview");
+  return (
+    <Button
+      type="button"
+      size="icon"
+      variant="quiet"
+      pending={state === "loading"}
+      disabled={disabled || !voiceId}
+      onClick={() => void toggle()}
+      aria-label={label}
+      title={label}
+    >
+      {state === "playing" ? <Square /> : <Play />}
+    </Button>
   );
 }

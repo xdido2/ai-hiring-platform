@@ -63,14 +63,16 @@ through HeadAudio (MIT), so lip-sync is language-independent.
 
 ## Contract additions
 
-Two read endpoints were added to the backend for this UI:
+Three read endpoints were added to the backend for this UI:
 
 - `GET /api/v1/jobs/{id}/stage-counts` -> `{stage: count}` for the pipeline tabs;
-- `GET /api/v1/assistant/conversations?job_id=` -> the caller's conversations, newest first.
+- `GET /api/v1/assistant/conversations?job_id=` -> the caller's conversations, newest first;
+- `GET /api/v1/voices/{id}/preview?language=uz|ru|en` -> WAV of a fixed sentence (never caller
+  text) for the job form's play button, cached per voice and language, 40 misses per user per hour.
 
-The interviewer voice is picked from a fixed list of omnivoice's built-in
-Uzbek speakers; the voice catalogue and preview endpoints, candidate
-side-by-side comparison and the assistant's voice mode were cut from scope.
+The interviewer voice is picked from a fixed list of omnivoice's 22 built-in
+speakers. The live voice catalogue, candidate side-by-side comparison and the
+assistant's voice mode were cut from scope.
 
 One existing endpoint changed shape:
 

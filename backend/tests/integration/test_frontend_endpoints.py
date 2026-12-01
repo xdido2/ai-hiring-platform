@@ -57,3 +57,27 @@ async def test_conversations_list_is_per_recruiter_and_newest_first(
 
     other = await login(app_client, await seed_staff(sessionmaker))
     assert (await app_client.get("/api/v1/assistant/conversations", headers=other)).json() == []
+
+
+async def test_voice_preview_is_a_cached_wav_of_a_fixed_sentence(
+    app_client: AsyncClient,
+    sessionmaker,  # type: ignore[no-untyped-def]
+    providers,  # type: ignore[no-untyped-def]
+) -> None:
+    staff = await login(app_client, await seed_staff(sessionmaker))
+    first = await app_client.get("/api/v1/voices/sevara/preview?language=ru", headers=staff)
+    assert first.status_code == 200
+    assert first.headers["content-type"] == "audio/wav"
+    assert first.content[:4] == b"RIFF"
+    calls = len(providers.tts.calls)
+    again = await app_client.get("/api/v1/voices/sevara/preview?language=ru", headers=staff)
+    assert again.content == first.content
+    assert len(providers.tts.calls) == calls  # served from the cache, no second synthesis
+    assert providers.tts.calls[-1].startswith("Здравствуйте")  # fixed text, not caller text
+
+    unknown = await app_client.get("/api/v1/voices/nobody/preview", headers=staff)
+    assert unknown.status_code == 404
+    assert len(providers.tts.calls) == calls  # an unknown id never reaches the provider
+    bad_language = await app_client.get("/api/v1/voices/sevara/preview?language=fr", headers=staff)
+    assert bad_language.status_code == 422
+    assert (await app_client.get("/api/v1/voices/sevara/preview")).status_code == 401

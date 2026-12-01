@@ -47,6 +47,10 @@ export function useMe(enabled = true) {
 
 // ------------------------------------------------------------------ jobs & rubrics
 
+/** A short fixed sentence in this voice and language (WAV), cached by the API per pair. */
+export const fetchVoicePreview = (voiceId: string, language: string) =>
+  api.blob(`${V1}/voices/${encodeURIComponent(voiceId)}/preview`, { query: { language } });
+
 export function useJobs(status?: JobStatus) {
   return useQuery({
     queryKey: qk.jobs(status),
