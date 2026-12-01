@@ -10,6 +10,7 @@ one. Four kinds of source, each with an id the model must cite:
 - `candidate_record` (system data): the scorecard of a candidate the question
   names, found by `domain/text/names.py` across scripts and case endings
   ("Абдурашида" -> "Abdurashid Demo"), plus their own answers and CV start;
+  a question about "the candidate" with at most MAX_NAMED in scope gets all;
 - `interview_answer`: candidate turns found by full-text search;
 - `cv_excerpt`: CV chunks by hybrid search, labelled as candidate claims.
 
@@ -82,6 +83,9 @@ _REFERS_BACK = frozenset({
     "ней", "они", "их", "им", "них", "u", "uning", "unga", "uni", "undan", "he", "him",
     "his", "she", "her", "they", "them", "their"
 })  # fmt: skip
+# "How is our candidate doing?" names nobody, but with a handful of candidates
+# in scope it is not ambiguous either.
+_CANDIDATE_WORDS = ("кандидат", "candidate", "nomzod")
 
 
 async def create_conversation(
@@ -410,6 +414,14 @@ async def _sources(
     if not named and previous_question and _REFERS_BACK & set(tokens(question)):
         # "а его оценки?" names nobody; it is about whoever the last question named.
         named = mentioned_names(previous_question, names, limit=MAX_NAMED)
+    if (
+        not named
+        and len(names) <= MAX_NAMED
+        and any(t.startswith(_CANDIDATE_WORDS) for t in tokens(question))
+    ):
+        # "Ну как там наш кандидат?": nobody named, but only a few in scope,
+        # so every one of them is who the question is about.
+        named = list(names)
 
     sources: list[dict[str, Any]] = []
     with_applications = {job for _, job, _ in roster}

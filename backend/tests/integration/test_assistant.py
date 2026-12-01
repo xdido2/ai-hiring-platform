@@ -139,3 +139,23 @@ async def test_invented_citations_are_dropped(
     ).json()["id"]
     reply = await _ask(app_client, me, conversation, "Who knows Kubernetes?")
     assert reply["grounding"] == "no_source" and reply["citations"] == []
+
+
+async def test_our_candidate_without_a_name_gets_the_candidate_record(
+    app_client: AsyncClient,
+    sessionmaker,  # type: ignore[no-untyped-def]
+) -> None:
+    """Seen live: "ну че как там наш кандидат?" with one candidate got only the
+    pipeline overview and "no details in the sources"."""
+    me = await login(app_client, await seed_staff(sessionmaker))
+    job = await open_job(app_client, me)
+    await _apply(app_client, job["id"], "abdurashid@example.com", "Abdurashid Demo")
+    conversation = (
+        await app_client.post("/api/v1/assistant/conversations", json={}, headers=me)
+    ).json()["id"]
+
+    reply = await _ask(app_client, me, conversation, "ну че как там наш кандидат?")
+    assert reply["grounding"] == "cited"
+    assert [c["candidate"] for c in reply["citations"] if c["kind"] == "candidate_record"] == [
+        "Abdurashid Demo"
+    ]
