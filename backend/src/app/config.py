@@ -128,6 +128,14 @@ class Settings(BaseSettings):
     # ------------------------------------------------------------ S6 intake
     invite_ttl_hours: int = 72
     apply_rate_per_ip_per_hour: int = 20  # SEC-24
+    # Invitation email. Unset SMTP host: no email, the recruiter copies the link.
+    public_app_url: str = "http://localhost:58080"  # base of links that leave the app
+    smtp_host: str | None = None
+    smtp_port: int = 587
+    smtp_user: str | None = None
+    smtp_password: SecretStr | None = None
+    smtp_starttls: bool = False
+    mail_from: str = "AI Hiring Platform <no-reply@hiring.local>"
     login_rate_per_ip_per_min: int = 10  # SEC-23
 
     # ------------------------------------------------------------ S8 live interview

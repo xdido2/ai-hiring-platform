@@ -244,8 +244,12 @@ async def issue_invite(
     meta: RequestMetaDep,
 ) -> InviteIssuedOut:
     invite, token = await invite_service.issue_invite(db, settings, principal, application_id, meta)
+    emailed_to = await invite_service.email_invite(db, settings, invite, token)
     return InviteIssuedOut(
-        invite=InviteOut.model_validate(invite), token=token, link=f"/interview/{token}"
+        invite=InviteOut.model_validate(invite),
+        token=token,
+        link=f"/interview/{token}",
+        emailed_to=emailed_to,
     )
 
 

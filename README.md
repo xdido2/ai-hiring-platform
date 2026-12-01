@@ -45,6 +45,7 @@ docker compose exec api python -m app.cli seed --email manager@demo.uz --passwor
 ```
 
 Open http://localhost:58080. API docs: http://localhost:58000/docs.
+Invitation emails are caught by Mailpit: http://localhost:58025 (set `SMTP_*` for a real relay).
 Readiness of every dependency: http://localhost:58080/health/ready.
 
 Optional demo data, through the public API (refuses to run on real providers):
@@ -60,7 +61,9 @@ npm run seed:demo -- --api http://localhost:58000 --email recruiter@demo.uz --pa
    criteria (required skills, must-check topics, red flags) with weights,
    activate the rubric, upload the job spec and reference docs, publish.
 2. **Candidate.** Apply with a CV on the public job page (or bulk import);
-   issue an invite on the application page and open the link.
+   issue an invite on the application page. The candidate gets it by email
+   (open it in Mailpit); the recruiter also sees the link once. In the lobby
+   the candidate picks the interview language (uz, ru, en) and voice or text.
 3. **Voice interview.** Device check, consent, then the room. Answer out loud;
    interrupt the interviewer mid-sentence to see barge-in. **Refresh the page
    mid-interview**: it rejoins at the same question.

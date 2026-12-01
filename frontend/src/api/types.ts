@@ -237,6 +237,8 @@ export interface InviteIssued {
   invite: Invite;
   token: string;
   link: string;
+  /** The candidate's address when the invitation email went out; null when mail is off or failed. */
+  emailed_to?: string | null;
 }
 
 export interface WordTiming {

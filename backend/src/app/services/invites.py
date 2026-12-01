@@ -9,13 +9,13 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import Settings
-from app.db.models import InterviewInvite
+from app.db.models import Application, InterviewInvite, Job, User
 from app.deps import RequestMeta
 from app.domain.enums import ApplicationStage, JobStatus
 from app.errors import Conflict, NotFound
 from app.security.invites import hash_invite_token, new_invite_token
 from app.security.rbac import StaffPrincipal
-from app.services import audit
+from app.services import audit, mailer
 from app.services.applications import get_visible_application
 from app.services.jobs import active_rubric, get_visible_job
 
@@ -69,6 +69,31 @@ async def issue_invite(
     )
     await db.commit()
     return invite, token
+
+
+async def email_invite(
+    db: AsyncSession, settings: Settings, invite: InterviewInvite, token: str
+) -> str | None:
+    """Send the link to the candidate's address, in the job's language.
+    Returns the address when the relay accepted the message, else None: mail
+    is off (no SMTP host) or the send failed, and the recruiter passes the
+    link on by hand. Called right after issue_invite, while the raw token
+    still exists in memory, and never through the queue (see services/mailer)."""
+    application = await db.get(Application, invite.application_id)
+    assert application is not None
+    candidate = await db.get(User, application.candidate_user_id)
+    job = await db.get(Job, application.job_id)
+    if candidate is None or job is None:
+        return None
+    mail = mailer.invite_mail(
+        to=candidate.email,
+        name=candidate.full_name or "",
+        job_title=job.title,
+        link=f"{settings.public_app_url.rstrip('/')}/interview/{token}",
+        language=job.interview_language.value,
+        ttl_hours=settings.invite_ttl_hours,
+    )
+    return candidate.email if await mailer.send(settings, mail) else None
 
 
 async def revoke_invite(

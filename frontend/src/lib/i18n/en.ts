@@ -270,6 +270,7 @@ export const en: Dict = {
     decisionRecord: "Full decision record",
     stage: "Stage",
     invites: {
+      emailed: "An email with this link went to the candidate at {{email}}. The link is shown once: keep it in case the email does not arrive.",
       title: "Interview invite",
       issue: "Invite to interview",
       reissue: "Issue a new invite",

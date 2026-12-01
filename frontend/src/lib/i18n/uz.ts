@@ -272,6 +272,7 @@ export const uz: Dict = {
     decisionRecord: "Qarorning toʻliq yozuvi",
     stage: "Bosqich",
     invites: {
+      emailed: "Shu havola bilan xat nomzodga {{email}} manziliga yuborildi. Havola bir marta koʻrsatiladi: xat yetib bormasa, uni saqlab qoʻying.",
       title: "Suhbatga taklif",
       issue: "Suhbatga taklif qilish",
       reissue: "Yangi taklif berish",

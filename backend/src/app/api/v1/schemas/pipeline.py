@@ -125,6 +125,7 @@ class InviteIssuedOut(Out):
     invite: InviteOut
     token: str  # shown exactly once
     link: str
+    emailed_to: str | None = None  # the candidate's address when the invitation email went out
 
 
 class TurnOut(Out):

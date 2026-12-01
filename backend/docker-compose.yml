@@ -36,6 +36,11 @@ x-app-env: &app-env
   RERANKER_PROVIDER: zehn
   VAD_PROVIDER: silero
   SILERO_MODEL_PATH: /app/models/silero_vad.onnx
+  # Invitation emails go to Mailpit, which catches them all (UI on :58025).
+  # A real relay: SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASSWORD, SMTP_STARTTLS.
+  SMTP_HOST: mailpit
+  SMTP_PORT: "1025"
+  PUBLIC_APP_URL: http://localhost:58080
 
 services:
   postgres:
@@ -116,6 +121,12 @@ services:
       migrate: {condition: service_completed_successfully}
       redis: {condition: service_healthy}
       minio: {condition: service_healthy}
+
+  mailpit:
+    # Local mail catcher: nothing leaves the machine; every invitation is
+    # readable at http://localhost:58025.
+    image: axllent/mailpit:v1.20.0
+    ports: ["58025:8025"]
 
   nginx:
     # The SPA from ../frontend, built into the nginx image; the proxy config

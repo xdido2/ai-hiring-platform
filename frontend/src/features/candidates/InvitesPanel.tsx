@@ -71,7 +71,11 @@ export function InvitesPanel({ app }: { app: Application }) {
       </ul>
 
       <Dialog open={!!issued} onOpenChange={(o) => !o && setIssued(null)}>
-        <DialogContent title={t("application.invites.onceTitle")} description={t("application.invites.once")} closeLabel={t("common.close")}>
+        <DialogContent
+          title={t("application.invites.onceTitle")}
+          description={issued?.emailed_to ? t("application.invites.emailed", { email: issued.emailed_to }) : t("application.invites.once")}
+          closeLabel={t("common.close")}
+        >
           <div className="flex items-center gap-2 rounded-field border border-line bg-sunken p-1.5 pl-3">
             <code className="min-w-0 flex-1 truncate text-sm">{link}</code>
             <Button size="sm" variant="primary" onClick={() => void navigator.clipboard.writeText(link).then(() => toast(t("common.copied")))}>
