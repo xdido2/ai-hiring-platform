@@ -1,7 +1,8 @@
-"""ARQ worker: ingestion and the session reaper.
+"""ARQ worker: ingestion, recording finalize, and the session reaper.
 
 Delivery is at-least-once (NFR-08), so every job is idempotent by key:
 - ingest_document     by document status + (document_id, chunk_index)
+- finalize_recording  by recording_status (ready is a no-op; the object is overwritten, never appended)
 
 The worker holds no model (ADR-0013): embeddings and reranking are gateway
 calls at worker priority, and while any interview is live it may hold at most
@@ -24,7 +25,7 @@ from app.adapters.registry import Providers, build_providers
 from app.config import ConfigurationError, Settings, get_settings
 from app.db.session import make_engine, make_sessionmaker
 from app.observability.logging import configure_logging
-from app.services import ingestion, interview_session
+from app.services import ingestion, interview_session, recording
 
 log = logging.getLogger("app.worker")
 TRANSIENT = (GatewayUnavailable, GatewayRateLimited, SlotTimeout, ConnectionError)
@@ -75,6 +76,13 @@ async def ingest_document(ctx: dict[str, Any], document_id: str) -> str:
     return status.value
 
 
+async def finalize_recording(ctx: dict[str, Any], session_id: str) -> str:
+    status = await recording.finalize_recording(
+        ctx["sessionmaker"], ctx["providers"].storage, ctx["settings"], uuid.UUID(session_id)
+    )
+    return status.value
+
+
 async def reap_sessions(ctx: dict[str, Any]) -> dict[str, int]:
     return await interview_session.reap(
         ctx["sessionmaker"], ctx["redis_client"], ctx["redis"], ctx["settings"]
@@ -91,7 +99,7 @@ def _redis_settings() -> RedisSettings | None:
 
 
 class WorkerSettings:
-    functions = [ingest_document]  # noqa: RUF012
+    functions = [ingest_document, finalize_recording]  # noqa: RUF012
     cron_jobs = [cron(reap_sessions, second={0, 15, 30, 45}, run_at_startup=True, unique=True)]  # noqa: RUF012
     on_startup = startup
     on_shutdown = shutdown

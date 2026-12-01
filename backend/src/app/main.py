@@ -24,10 +24,14 @@ from app.api.candidate import public as candidate_public
 from app.api.candidate import session as candidate_session
 from app.api.middleware import BodyLimitMiddleware, RequestContextMiddleware
 from app.api.v1.router import router as v1_router
+from app.api.ws import interview as ws_interview
 from app.config import Settings, get_settings
 from app.db.session import make_engine, make_sessionmaker
 from app.errors import AppError, ServiceUnavailable, TooManyRequests
+from app.graphs.checkpointer import open_checkpointer
+from app.graphs.interview.graph import build_interview_graph
 from app.observability.logging import configure_logging
+from app.services.live import LiveSessions
 
 log = logging.getLogger("app")
 
@@ -66,17 +70,22 @@ def create_app(settings: Settings | None = None, providers: Providers | None = N
         await app.state.providers.storage.ensure_buckets(
             settings.bucket_documents, settings.bucket_audio
         )
-        if app.state.providers.gateway is not None:
-            await app.state.providers.gateway.warm()
-        log.info("api started", extra={"environment": settings.environment})
-        try:
-            yield
-        finally:
-            await app.state.queue.aclose()
-            if providers is None:
-                await app.state.providers.aclose()
-            await redis.aclose()
-            await engine.dispose()
+        async with open_checkpointer(settings) as checkpointer:
+            app.state.checkpointer = checkpointer
+            app.state.interview_graph = build_interview_graph(checkpointer)
+            app.state.live = LiveSessions()
+            if app.state.providers.gateway is not None:
+                await app.state.providers.gateway.warm()
+            log.info("api started", extra={"environment": settings.environment})
+            try:
+                yield
+            finally:
+                await app.state.live.close_all()
+                await app.state.queue.aclose()
+                if providers is None:
+                    await app.state.providers.aclose()
+                await redis.aclose()
+                await engine.dispose()
 
     app = FastAPI(
         title="AI Hiring Platform",
@@ -105,6 +114,7 @@ def create_app(settings: Settings | None = None, providers: Providers | None = N
     app.include_router(v1_router, prefix="/api/v1")
     app.include_router(candidate_public.router, prefix="/candidate")
     app.include_router(candidate_session.router, prefix="/candidate")
+    app.include_router(ws_interview.router)
 
     @app.exception_handler(AppError)
     async def app_error(_: Request, error: AppError) -> JSONResponse:
