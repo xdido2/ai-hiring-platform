@@ -1,1 +1,13 @@
-Generic single-database configuration.
+Rules for this directory
+
+1. One revision per schema change, reviewed like code. Autogenerate is a
+   draft: read the generated operations before applying them.
+2. An enum value change is ALWAYS a hand-written migration
+   (`ALTER TYPE ... ADD VALUE`). Alembic does not detect changed enums, so
+   autogenerate emits nothing and the error surfaces at runtime.
+3. Partial unique indexes, CHECKs, GENERATED columns, hnsw/gin indexes and
+   the evidence constraint trigger are part of the schema's defence; a
+   migration that drops one needs a reason in its docstring.
+4. `alembic upgrade head` from empty, then `alembic downgrade base`, must
+   both run clean, and `alembic check` on unchanged models must report no
+   differences (FR-H-03).

@@ -1,20 +1,39 @@
 [project]
 name = "ai-hiring-platform"
 version = "0.1.0"
-description = "Add your description here"
-requires-python = ">=3.14"
+description = "AI Hiring Platform backend: API, interview WebSocket and worker"
+requires-python = ">=3.13,<3.14"
 dependencies = [
-    "alembic>=1.20.1",
-    "argon2-cffi>=25.1.0",
-    "arq>=0.28.0",
-    "fastapi[standard]>=0.165.0",
-    "minio>=7.2.20",
-    "psycopg[binary]>=3.3.9",
-    "pydantic-settings>=2.16.3",
-    "pyjwt>=2.15.1",
-    "redis>=5.3.1",
-    "ruff>=0.17.6",
-    "sqlalchemy[asyncio]>=2.1.9",
+    "alembic>=1.16",
+    "argon2-cffi>=25.1",
+    "arq>=0.28",
+    "fastapi[standard]>=0.115",
+    "httpx>=0.28",
+    "langgraph>=1.0",
+    "langgraph-checkpoint-postgres>=3.0",
+    "minio>=7.2",
+    "numpy>=2.2",
+    "onnxruntime>=1.20",
+    "pgvector>=0.4",
+    "psycopg[binary]>=3.2",
+    "psycopg-pool>=3.2",
+    "pydantic-settings>=2.6",
+    "pyjwt>=2.10",
+    "pypdf>=5.0",
+    "python-docx>=1.1",
+    "python-multipart>=0.0.20",
+    "rapidfuzz>=3.10",
+    "redis>=5.2",
+    "sqlalchemy[asyncio]>=2.0.36",
+]
+
+[dependency-groups]
+dev = [
+    "mypy>=1.13",
+    "pytest>=8.3",
+    "pytest-asyncio>=0.25",
+    "pytest-timeout>=2.4.0",
+    "ruff>=0.8",
 ]
 
 [build-system]
@@ -24,21 +43,35 @@ build-backend = "hatchling.build"
 [tool.hatch.build.targets.wheel]
 packages = ["src/app"]
 
-[tool.fastapi]
-entrypoint = "app.main:app"
-
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-
-[dependency-groups]
-dev = [
-    "mypy>=2.4.1",
-    "pytest>=9.2.0",
-    "pytest-asyncio>=1.5.0",
-    "ruff>=0.17.6",
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "session"
+asyncio_default_test_loop_scope = "session"
+timeout = 60
+markers = [
+    "live: calls the real Zehnmind gateway; skipped unless ZEHN_LIVE=1",
 ]
+
+[tool.ruff]
+line-length = 100
+target-version = "py313"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM", "ASYNC", "RUF", "S"]
+ignore = ["S101", "S311", "RUF001", "RUF002", "RUF003", "B008", "E501"]  # E501: the formatter owns code width; long strings stay readable
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S105", "S106", "S108"]
 
 [tool.mypy]
 strict = true
+python_version = "3.13"
+mypy_path = "src"
+packages = ["app"]
+plugins = ["pydantic.mypy"]
 
-[tool.ruff]
+[[tool.mypy.overrides]]
+module = ["arq.*", "minio.*", "pgvector.*", "docx.*", "onnxruntime.*", "rapidfuzz.*"]
+ignore_missing_imports = true

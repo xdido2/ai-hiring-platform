@@ -1,0 +1,12 @@
+# Every AI provider faked: the stack boots and works with no key (FR-H-04).
+x-fake: &fake
+  LLM_PROVIDER: fake
+  STT_PROVIDER: fake
+  TTS_PROVIDER: fake
+  EMBEDDINGS_PROVIDER: fake
+  RERANKER_PROVIDER: fake
+
+services:
+  migrate: {environment: *fake}
+  api: {environment: *fake}
+  worker: {environment: *fake}

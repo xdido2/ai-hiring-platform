@@ -34,6 +34,8 @@ uploads/
 *.mp4
 *.webm
 models/
+# ...but not the ORM package, which shares the name
+!backend/src/app/db/models/
 
 # Tooling
 .coverage
@@ -55,3 +57,9 @@ docs/architecture/diagrams/structurizr/.structurizr/
 
 # dbml2sql writes this on a failed compile
 docs/architecture/diagrams/dbml-error.log
+
+# Reference backend (personal reading material, not part of the deliverable)
+/backend-reference/
+
+# Frontend (git-ignored until the design pack is approved)
+/frontend/

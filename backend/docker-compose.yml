@@ -1,0 +1,134 @@
+# The whole stack. One file, one host (FR-H-01). Host ports are shifted
+# (5xxxx) so they never collide with a Postgres or Redis already on the host.
+#
+#   docker compose up -d postgres redis minio     # infra only, for host-side dev and tests
+#   docker compose up --build                     # the whole stack
+#
+# ZEHN_API_KEY is passed through from the shell (exported in ~/.zshenv); it is
+# never written into this file or into .env (NFR-10). Without a key, add the
+# fake-provider override (what CI does):
+#   docker compose -f docker-compose.yml -f docker-compose.fake.yml up --build
+#
+# Trap worth knowing: compose reads ./.env for ${...} interpolation. The
+# host-side .env sets *_PROVIDER=fake for pytest, so provider choices are
+# written literally here instead of interpolated.
+
+name: hiring
+
+x-app-env: &app-env
+  DATABASE_URL: postgresql+psycopg://hiring:hiring@postgres:5432/hiring
+  REDIS_URL: redis://redis:6379/0
+  STORAGE_BACKEND: minio
+  MINIO_ENDPOINT: minio:9000
+  MINIO_ACCESS_KEY: hiring
+  MINIO_SECRET_KEY: hiring-secret
+  MINIO_PUBLIC_ENDPOINT: localhost:59000
+  JWT_SECRET: ${JWT_SECRET:-change-me-local-only-0123456789abcdef}
+  ENVIRONMENT: local
+  LOG_LEVEL: INFO
+  API_DOCS_ENABLED: "true"
+  CORS_ORIGINS: http://localhost:5173,http://localhost:58080
+  ZEHN_API_KEY: ${ZEHN_API_KEY:-}
+  LLM_PROVIDER: zehn
+  STT_PROVIDER: zehn
+  TTS_PROVIDER: zehn
+  EMBEDDINGS_PROVIDER: zehn
+  RERANKER_PROVIDER: zehn
+  VAD_PROVIDER: silero
+  SILERO_MODEL_PATH: /app/models/silero_vad.onnx
+
+services:
+  postgres:
+    # pgvector image from day one: swapping the image later means recreating
+    # the volume (build-order.md, phase 1).
+    image: pgvector/pgvector:pg17
+    environment:
+      POSTGRES_USER: hiring
+      POSTGRES_PASSWORD: hiring
+      POSTGRES_DB: hiring
+    ports: ["55432:5432"]
+    volumes: [pg-data:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U hiring -d hiring"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    ports: ["56379:6379"]
+    volumes: [redis-data:/data]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  minio:
+    # Official minio/minio images stopped being published in 2025; this is a
+    # community build of the same server. Any S3-compatible store works with
+    # adapters/storage/minio.py (the SDK speaks plain S3).
+    image: pgsty/minio:latest
+    command: ["server", "/data", "--console-address", ":9001"]
+    environment:
+      MINIO_ROOT_USER: hiring
+      MINIO_ROOT_PASSWORD: hiring-secret
+    ports: ["59000:9000", "59001:9001"]
+    volumes: [minio-data:/data]
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  # One-shot: runs to completion, then exits. The API waits for it with
+  # service_completed_successfully, so it never starts racing a migration (FR-H-03).
+  migrate:
+    image: hiring-api  # the API image, not a third build of the same thing
+    command: ["alembic", "upgrade", "head"]
+    environment: *app-env
+    depends_on:
+      postgres: {condition: service_healthy}
+
+  api:
+    image: hiring-api
+    build: {context: ., target: api}
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers"]
+    environment: *app-env
+    ports: ["58000:8000"]
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+      redis: {condition: service_healthy}
+      minio: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health/live')"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  worker:
+    image: hiring-worker
+    build: {context: ., target: worker}
+    command: ["arq", "app.worker.WorkerSettings"]
+    environment: *app-env
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+      redis: {condition: service_healthy}
+      minio: {condition: service_healthy}
+
+  nginx:
+    # The SPA from ../frontend, built into the nginx image; the proxy config
+    # stays here, with the backend it routes to.
+    image: hiring-web
+    build: {context: ../frontend}
+    ports: ["58080:80"]
+    volumes:
+      - ./nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      api: {condition: service_healthy}
+
+volumes:
+  pg-data:
+  redis-data:
+  minio-data:
