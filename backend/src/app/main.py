@@ -11,11 +11,14 @@ import re
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
+from arq import create_pool
+from arq.connections import RedisSettings
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from redis.asyncio import Redis
 
+from app.adapters.registry import Providers, build_providers
 from app.api import health
 from app.api.middleware import BodyLimitMiddleware, RequestContextMiddleware
 from app.config import Settings, get_settings
@@ -42,7 +45,7 @@ def body_limit_for(settings: Settings):  # type: ignore[no-untyped-def]
     return limit
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
+def create_app(settings: Settings | None = None, providers: Providers | None = None) -> FastAPI:
     settings = settings or get_settings()
     configure_logging(settings.log_level)
 
@@ -55,10 +58,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.engine = engine
         app.state.sessionmaker = make_sessionmaker(engine)
         app.state.redis = redis
+        app.state.queue = await create_pool(RedisSettings.from_dsn(settings.redis_url))
+        app.state.providers = providers or build_providers(settings, redis)
+        await app.state.providers.storage.ensure_buckets(
+            settings.bucket_documents, settings.bucket_audio
+        )
+        if app.state.providers.gateway is not None:
+            await app.state.providers.gateway.warm()
         log.info("api started", extra={"environment": settings.environment})
         try:
             yield
         finally:
+            await app.state.queue.aclose()
+            if providers is None:
+                await app.state.providers.aclose()
             await redis.aclose()
             await engine.dispose()
 
