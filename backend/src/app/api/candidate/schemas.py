@@ -43,7 +43,10 @@ class InvitePreflightOut(_Out):
     interview_language: InterviewLanguage
     interview_mode: InterviewMode
     max_duration_min: int
-    consent_text: str
+    consent_text: str  # in the job's language
+    # The same consent in every interview language: the candidate picks the
+    # language of the interview, and consents in that language.
+    consent_texts: dict[InterviewLanguage, str]
     consent_version: str
     processor: str
     in_progress: bool
@@ -54,6 +57,8 @@ class SessionStartIn(BaseModel):
     token: str = Field(min_length=20, max_length=200)
     consent: bool
     mode: InterviewMode = InterviewMode.voice
+    # The candidate's choice; None keeps the job's default language.
+    language: InterviewLanguage | None = None
 
 
 class SessionStartOut(_Out):

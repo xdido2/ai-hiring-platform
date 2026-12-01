@@ -6,7 +6,7 @@
  * Nothing here is ever put in a URL.
  */
 import { readJSON, remove, writeJSON } from "./storage";
-import type { InterviewMode } from "@/api/types";
+import type { InterviewLanguage, InterviewMode } from "@/api/types";
 
 const KEY = "hiring.interview";
 
@@ -16,6 +16,7 @@ export interface CandidateSession {
   sessionId?: string;
   expiresAt?: number;
   mode?: InterviewMode;
+  language?: InterviewLanguage;
   displayName?: string;
 }
 

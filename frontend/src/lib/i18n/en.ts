@@ -472,6 +472,7 @@ export const en: Dict = {
       inProgress: "You've already started this interview. You can pick up where you left off.",
     },
     disclosure: {
+      language: "Interview language: the questions are asked in it, and answers are expected in it.",
       title: "Before you start",
       ai: "An AI interviewer asks the questions. It isn't a live person.",
       recorded: "The conversation is recorded and transcribed.",

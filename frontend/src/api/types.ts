@@ -271,6 +271,7 @@ export interface Session {
   rubric_id: UUID;
   status: SessionStatus;
   phase: InterviewPhase;
+  language: InterviewLanguage;
   mode: InterviewMode;
   effective_mode: InterviewMode;
   turn_count: number;
@@ -489,6 +490,8 @@ export interface InvitePreflight {
   interview_mode: InterviewMode;
   max_duration_min: number;
   consent_text: string;
+  /** The consent in every interview language; the candidate consents in the one they pick. */
+  consent_texts?: Partial<Record<InterviewLanguage, string>>;
   consent_version: string;
   processor: string;
   in_progress: boolean;

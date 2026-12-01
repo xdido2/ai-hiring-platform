@@ -138,7 +138,7 @@ def test_candidate_schemas_cannot_carry_internal_fields() -> None:
     assert set(ApplicationReceiptOut.model_fields) == {"application_id", "job_title", "status"}
     assert set(InvitePreflightOut.model_fields) == {
         "job_title", "interview_language", "interview_mode", "max_duration_min",
-        "consent_text", "consent_version", "processor", "in_progress",
+        "consent_text", "consent_texts", "consent_version", "processor", "in_progress",
     }  # fmt: skip
     assert set(SessionStartOut.model_fields) == {
         "session_id",

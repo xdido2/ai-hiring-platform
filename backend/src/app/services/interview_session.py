@@ -36,6 +36,7 @@ from app.deps import RequestMeta
 from app.domain.enums import (
     LIVE_SESSION_STATUSES,
     ApplicationStage,
+    InterviewLanguage,
     InterviewMode,
     JobStatus,
     SessionEndReason,
@@ -169,6 +170,9 @@ async def preflight(db: AsyncSession, token: str) -> dict[str, object]:
         "interview_mode": job.interview_mode.value,
         "max_duration_min": minutes,
         "consent_text": CONSENT_TEXT[language].format(minutes=minutes),
+        "consent_texts": {
+            code: text.format(minutes=minutes) for code, text in CONSENT_TEXT.items()
+        },
         "consent_version": CONSENT_VERSION,
         "processor": PROVIDER_NAME,
         "in_progress": context.invite.consumed_at is not None,
@@ -188,6 +192,7 @@ async def start_session(
     consent: bool,
     mode: InterviewMode,
     meta: RequestMeta,
+    language: InterviewLanguage | None = None,
 ) -> StartResult:
     if not consent:
         raise Unprocessable("explicit consent to recording and transcription is required")
@@ -247,7 +252,9 @@ async def start_session(
             status=SessionStatus.pending,
             consent_at=_now(),
             thread_id=f"interview:{session_id}",
-            language=job.interview_language,
+            # The candidate may pick the interview language (uz/ru/en); STT,
+            # TTS and every prompt read it from the session, not the job.
+            language=language or job.interview_language,
             mode=job.interview_mode,
             effective_mode=mode,
             max_turns=job.max_turns,
@@ -268,6 +275,7 @@ async def start_session(
                 "session_id": str(session_id),
                 "consent_version": CONSENT_VERSION,
                 "mode": mode.value,
+                "language": (language or job.interview_language).value,
             },
             meta=meta,
         )

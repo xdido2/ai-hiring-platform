@@ -474,6 +474,7 @@ export const uz: Dict = {
       inProgress: "Siz bu suhbatni allaqachon boshlagansiz. Toʻxtagan joyingizdan davom etishingiz mumkin.",
     },
     disclosure: {
+      language: "Intervyu tili: savollar shu tilda beriladi va javoblar shu tilda kutiladi.",
       title: "Boshlashdan oldin",
       ai: "Savollarni AI-suhbatdosh beradi. U jonli inson emas.",
       recorded: "Suhbat yozib olinadi va matnga oʻgiriladi.",

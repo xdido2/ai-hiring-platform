@@ -132,6 +132,7 @@ async def start_session(
         token=body.token,
         consent=body.consent,
         mode=body.mode,
+        language=body.language,
         meta=meta,
     )
     return SessionStartOut(

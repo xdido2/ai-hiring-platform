@@ -324,3 +324,29 @@ def test_revoked_invite_is_410_and_others_session_is_404(stack: Stack) -> None:
     stack.client.post(f"/api/v1/invites/{invites[0]['id']}/revoke", headers=recruiter)
     revoked = stack.client.post("/candidate/invites/resolve", json={"token": invite_a})
     assert revoked.status_code == 410
+
+
+def test_candidate_picks_the_interview_language(stack: Stack) -> None:
+    """The job suggests a language; the candidate decides. The consent is
+    offered in every language, and the session (which STT, TTS and the
+    prompts read) carries the candidate's choice, not the job's."""
+    recruiter = stack.seed_staff()
+    job = stack.open_job(recruiter, interview_language="uz")
+    application_id, invite = stack.apply_and_invite(recruiter, job["id"])
+
+    preflight = stack.client.post("/candidate/invites/resolve", json={"token": invite}).json()
+    assert preflight["interview_language"] == "uz"
+    assert set(preflight["consent_texts"]) == {"uz", "ru", "en"}
+    assert preflight["consent_texts"]["uz"] == preflight["consent_text"]
+
+    stack.start(invite, mode="text", language="ru")
+    sessions = stack.client.get(
+        f"/api/v1/applications/{application_id}/sessions", headers=recruiter
+    ).json()
+    assert [s["language"] for s in sessions] == ["ru"]
+
+    bad = stack.client.post(
+        "/candidate/sessions",
+        json={"token": invite, "consent": True, "mode": "text", "language": "fr"},
+    )
+    assert bad.status_code == 422

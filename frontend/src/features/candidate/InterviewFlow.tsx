@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { resolveInvite, startSession } from "@/api/candidate";
-import type { InterviewMode, InvitePreflight } from "@/api/types";
+import type { InterviewLanguage, InterviewMode, InvitePreflight } from "@/api/types";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Spinner } from "@/components/ui/spinner";
@@ -9,7 +9,7 @@ import { ApiError } from "@/lib/api-client";
 import { candidateToken, loadCandidateSession, saveCandidateSession } from "@/lib/candidate-session";
 import { cn } from "@/lib/cn";
 import { errorText } from "@/lib/errors";
-import { suggestLanguage } from "@/lib/i18n";
+import { chooseLanguage, chosenLanguage, LANGS, suggestLanguage } from "@/lib/i18n";
 import { InterviewerArt } from "@/features/interview-room/avatar/InterviewerArt";
 import { InterviewRoom } from "@/features/interview-room/InterviewRoom";
 import type { EndInfo, RoomState } from "@/features/interview-room/state";
@@ -42,6 +42,7 @@ export function InterviewFlow() {
   const [step, setStep] = useState<Step>(() => (loadCandidateSession()?.inviteToken ? { kind: "loading" } : { kind: "missing" }));
   const [info, setInfo] = useState<InvitePreflight | null>(null);
   const [mode, setMode] = useState<InterviewMode>("voice");
+  const [language, setLanguage] = useState<InterviewLanguage>("uz");
   const session = loadCandidateSession();
 
   useEffect(() => {
@@ -50,6 +51,9 @@ export function InterviewFlow() {
     resolveInvite(invite)
       .then((p) => {
         setInfo(p);
+        // The interview language is the candidate's call: their earlier pick,
+        // else the language they chose for the site, else the job's.
+        setLanguage(loadCandidateSession()?.language ?? chosenLanguage() ?? p.interview_language);
         suggestLanguage(p.interview_language);
         const stored = loadCandidateSession()?.mode;
         setMode(p.interview_mode === "text" || !audioSupported() ? "text" : (stored ?? "voice"));
@@ -63,7 +67,7 @@ export function InterviewFlow() {
     const s = loadCandidateSession();
     if (!s) return null;
     try {
-      const res = await startSession(s.inviteToken, s.mode ?? "voice");
+      const res = await startSession(s.inviteToken, s.mode ?? "voice", s.language);
       saveCandidateSession({ sessionToken: res.session_token, sessionId: res.session_id, expiresAt: Date.now() + res.expires_in * 1000, mode: res.mode });
       return res.session_token;
     } catch {
@@ -102,7 +106,18 @@ export function InterviewFlow() {
             </div>
 
             {step.kind === "lobby" && (
-              <Lobby info={info} mode={mode} setMode={setMode} onNext={() => setStep({ kind: mode === "voice" ? "device" : "consent" })} />
+              <Lobby
+                info={info}
+                mode={mode}
+                setMode={setMode}
+                language={language}
+                setLanguage={(l) => {
+                  setLanguage(l);
+                  saveCandidateSession({ language: l });
+                  chooseLanguage(l); // the site follows, so the consent and the room read in it too
+                }}
+                onNext={() => setStep({ kind: mode === "voice" ? "device" : "consent" })}
+              />
             )}
             {step.kind === "device" && (
               <DeviceCheck
@@ -117,6 +132,7 @@ export function InterviewFlow() {
               <Consent
                 info={info}
                 mode={mode}
+                language={language}
                 resumable={!!session?.sessionToken && info.in_progress && !!candidateToken()}
                 onStart={(ctx, effective) => setStep({ kind: "room", ctx, mode: effective })}
                 onUseText={() => setMode("text")}
@@ -166,7 +182,21 @@ function Steps({ current, voice }: { current: string; voice: boolean }) {
   );
 }
 
-function Lobby({ info, mode, setMode, onNext }: { info: InvitePreflight; mode: InterviewMode; setMode: (m: InterviewMode) => void; onNext: () => void }) {
+function Lobby({
+  info,
+  mode,
+  setMode,
+  language,
+  setLanguage,
+  onNext,
+}: {
+  info: InvitePreflight;
+  mode: InterviewMode;
+  setMode: (m: InterviewMode) => void;
+  language: InterviewLanguage;
+  setLanguage: (l: InterviewLanguage) => void;
+  onNext: () => void;
+}) {
   const { t } = useTranslation();
   const facts = [
     t("candidate.disclosure.ai"),
@@ -186,6 +216,22 @@ function Lobby({ info, mode, setMode, onNext }: { info: InvitePreflight; mode: I
           </li>
         ))}
       </ul>
+      <div className="flex flex-col gap-3">
+        <p className="text-ink-soft">{t("candidate.disclosure.language")}</p>
+        <div role="radiogroup" aria-label={t("candidate.disclosure.language")} className="flex w-fit rounded-full bg-sunken p-1">
+          {LANGS.map((l) => (
+            <button
+              key={l}
+              role="radio"
+              aria-checked={language === l}
+              onClick={() => setLanguage(l)}
+              className={cn("rounded-full px-5 py-2", language === l ? "bg-surface text-ink" : "text-ink-soft hover:text-ink")}
+            >
+              {t(`enums.language.${l}`)}
+            </button>
+          ))}
+        </div>
+      </div>
       {voiceAllowed && (
         <div className="flex flex-col gap-3">
           <p className="text-ink-soft">{t("candidate.disclosure.text")}</p>
@@ -219,12 +265,14 @@ function Lobby({ info, mode, setMode, onNext }: { info: InvitePreflight; mode: I
 function Consent({
   info,
   mode,
+  language,
   resumable,
   onStart,
   onUseText,
 }: {
   info: InvitePreflight;
   mode: InterviewMode;
+  language: InterviewLanguage;
   resumable: boolean;
   onStart: (ctx: AudioContext, mode: InterviewMode) => void;
   onUseText: () => void;
@@ -246,8 +294,8 @@ function Consent({
     setPending(true);
     setError(null);
     try {
-      const res = await startSession(s.inviteToken, mode);
-      saveCandidateSession({ sessionToken: res.session_token, sessionId: res.session_id, expiresAt: Date.now() + res.expires_in * 1000, mode: res.mode });
+      const res = await startSession(s.inviteToken, mode, language);
+      saveCandidateSession({ sessionToken: res.session_token, sessionId: res.session_id, expiresAt: Date.now() + res.expires_in * 1000, mode: res.mode, language });
       onStart(ctx, res.mode);
     } catch (err) {
       setPending(false);
@@ -269,8 +317,8 @@ function Consent({
     <div className="flex flex-col gap-6">
       {!resumable && (
         <>
-          <blockquote lang={info.interview_language} className="rounded-panel border border-line bg-surface px-5 py-4 leading-relaxed">
-            {info.consent_text}
+          <blockquote lang={language} className="rounded-panel border border-line bg-surface px-5 py-4 leading-relaxed">
+            {info.consent_texts?.[language] ?? info.consent_text}
           </blockquote>
           <label className="flex cursor-pointer items-start gap-3 text-[1.02rem]">
             <Checkbox checked={agreed} onCheckedChange={(v) => setAgreed(v === true)} className="mt-0.5" />

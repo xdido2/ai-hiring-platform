@@ -152,6 +152,7 @@ class SessionOut(Out):
     rubric_id: uuid.UUID
     status: SessionStatus
     phase: InterviewPhase
+    language: InterviewLanguage
     mode: InterviewMode
     effective_mode: InterviewMode
     turn_count: int

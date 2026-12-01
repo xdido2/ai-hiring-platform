@@ -125,10 +125,13 @@ class Stack:
         assert invite.status_code == 201, invite.text
         return application_id, invite.json()["token"]
 
-    def start(self, invite_token: str, mode: str = "text") -> dict[str, Any]:
-        started = self.client.post(
-            "/candidate/sessions", json={"token": invite_token, "consent": True, "mode": mode}
-        )
+    def start(
+        self, invite_token: str, mode: str = "text", language: str | None = None
+    ) -> dict[str, Any]:
+        body: dict[str, Any] = {"token": invite_token, "consent": True, "mode": mode}
+        if language is not None:
+            body["language"] = language
+        started = self.client.post("/candidate/sessions", json=body)
         assert started.status_code in (200, 201), started.text
         return started.json()
 
