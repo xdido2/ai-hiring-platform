@@ -2,7 +2,7 @@ import { useTranslation } from "react-i18next";
 import { Download } from "lucide-react";
 import { toast } from "sonner";
 import { documentDownloadUrl } from "@/api/staff";
-import type { Application } from "@/api/types";
+import type { Application, CvRole } from "@/api/types";
 import { Button } from "@/components/ui/button";
 import { Tooltip } from "@/components/ui/tooltip";
 import { errorText } from "@/lib/errors";
@@ -58,7 +58,13 @@ export function CvProfile({ app }: { app: Application }) {
             {roles.length > 0 && (
               <>
                 <dt className="text-ink-soft">{t("application.roles")}</dt>
-                <dd>{roles.map(String).join(", ")}</dd>
+                <dd>
+                  <ul className="flex flex-col gap-1">
+                    {roles.map((r, i) => (
+                      <li key={i}>{roleLabel(r)}</li>
+                    ))}
+                  </ul>
+                </dd>
               </>
             )}
             {years !== null && (
@@ -94,4 +100,11 @@ export function CvProfile({ app }: { app: Application }) {
       )}
     </section>
   );
+}
+
+/** "Backend Developer · Acme (2021–2024)"; a bare string is shown as is. */
+function roleLabel(role: CvRole | string): string {
+  if (typeof role === "string") return role;
+  const head = [role.title, role.organization].filter(Boolean).join(" · ");
+  return role.years ? `${head} (${role.years})` : head;
 }

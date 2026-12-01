@@ -178,9 +178,16 @@ export interface SearchHit {
   rank: number;
 }
 
+/** One role from the CV, as the cv_profile schema asks the model for it. */
+export interface CvRole {
+  title: string;
+  organization?: string;
+  years?: string;
+}
+
 export interface CvProfile {
   skills?: string[];
-  roles?: string[];
+  roles?: (CvRole | string)[];
   years_experience?: number | null;
   summary?: string;
   [key: string]: unknown;
