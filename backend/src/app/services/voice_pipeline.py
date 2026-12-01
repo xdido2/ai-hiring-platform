@@ -104,6 +104,8 @@ class VoiceInput:
         self._buffer_start = 0  # stream ms of buffer[0]
         self._uploads: list[_Upload] = []
         self._last_text = ""
+        # The audio of each ended turn, cut the moment the turn ends (see feed).
+        self._turn_audio: dict[tuple[int, int], bytes] = {}
 
     @property
     def in_turn(self) -> bool:
@@ -120,6 +122,8 @@ class VoiceInput:
             for event in self._chunker.feed(frame.start_ms, frame.is_speech):
                 if isinstance(event, ChunkClosed):
                     self._start_upload(event)
+                elif isinstance(event, TurnEnded):
+                    self._keep_turn_audio(event)
                 events.append(event)
         if not self._chunker.in_turn:
             self._trim(keep_ms=600)  # pre-roll only; silence is never uploaded or billed
@@ -131,8 +135,17 @@ class VoiceInput:
             if isinstance(event, ChunkClosed):
                 self._start_upload(event)
             if isinstance(event, TurnEnded):
+                self._keep_turn_audio(event)
                 ended = event
         return ended
+
+    def _keep_turn_audio(self, turn: TurnEnded) -> None:
+        """Cut the turn's audio now, not in finish(). The browser keeps sending
+        frames (silence included), and the very next one trims the buffer back
+        to the pre-roll; finish() runs later, in its own task, and would find
+        only the last half second of a long answer. Seen live: an 18.9 s answer
+        stored as 0.4 s of audio, so the recruiter heard silence."""
+        self._turn_audio[(turn.start_ms, turn.end_ms)] = self._slice(turn.start_ms, turn.end_ms)[1]
 
     def _slice(self, start_ms: int, end_ms: int) -> tuple[int, bytes]:
         start = max(self._buffer_start, start_ms - _PAD_MS)
@@ -191,7 +204,8 @@ class VoiceInput:
         ceiling (EC-S-03)."""
         ended_at = time.perf_counter()
         uploads, self._uploads = self._uploads, []
-        _, pcm = self._slice(turn.start_ms, turn.end_ms)
+        kept = self._turn_audio.pop((turn.start_ms, turn.end_ms), None)
+        pcm = kept if kept is not None else self._slice(turn.start_ms, turn.end_ms)[1]
         try:
             results = await asyncio.wait_for(
                 asyncio.gather(*(u.task for u in uploads)), timeout=self._ceiling
