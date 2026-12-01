@@ -38,6 +38,8 @@ export const uz: Dict = {
   },
   lang: { ru: "Русский", uz: "Oʻzbekcha", en: "English" },
   errors: {
+    newVersion: "Sahifa ochiq turganda sayt yangilandi. Uni qayta yuklang.",
+    reload: "Qayta yuklash",
     network: "Server bilan aloqa yoʻq. Internetni tekshirib, qayta urinib koʻring.",
     unauthorized: "Sessiya tugadi. Qaytadan kiring.",
     forbidden: "Rolingiz bu amalga ruxsat bermaydi.",

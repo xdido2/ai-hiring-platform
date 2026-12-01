@@ -36,6 +36,8 @@ export const en: Dict = {
   },
   lang: { ru: "Русский", uz: "Oʻzbekcha", en: "English" },
   errors: {
+    newVersion: "The site was updated while this page was open. Please reload it.",
+    reload: "Reload",
     network: "Can't reach the server. Check your connection and try again.",
     unauthorized: "Your session has ended. Sign in again.",
     forbidden: "Your role can't do this.",
