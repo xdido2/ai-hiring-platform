@@ -20,6 +20,8 @@ from redis.asyncio import Redis
 
 from app.adapters.registry import Providers, build_providers
 from app.api import health
+from app.api.candidate import public as candidate_public
+from app.api.candidate import session as candidate_session
 from app.api.middleware import BodyLimitMiddleware, RequestContextMiddleware
 from app.api.v1.router import router as v1_router
 from app.config import Settings, get_settings
@@ -101,6 +103,8 @@ def create_app(settings: Settings | None = None, providers: Providers | None = N
 
     app.include_router(health.router)
     app.include_router(v1_router, prefix="/api/v1")
+    app.include_router(candidate_public.router, prefix="/candidate")
+    app.include_router(candidate_session.router, prefix="/candidate")
 
     @app.exception_handler(AppError)
     async def app_error(_: Request, error: AppError) -> JSONResponse:
