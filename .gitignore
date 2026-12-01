@@ -14,6 +14,8 @@ dist/
 build/
 .vite/
 *.tsbuildinfo
+test-results/
+playwright-report/
 
 # Env & secrets
 .env
@@ -33,6 +35,9 @@ uploads/
 *.m4a
 *.mp4
 *.webm
+# ...except the synthetic clips the frontend tests and dev pages play
+!frontend/e2e/fixtures/*.wav
+!frontend/src/features/dev/assets/*.wav
 models/
 # ...but not the ORM package, which shares the name
 !backend/src/app/db/models/
@@ -60,6 +65,3 @@ docs/architecture/diagrams/dbml-error.log
 
 # Reference backend (personal reading material, not part of the deliverable)
 /backend-reference/
-
-# Frontend (git-ignored until the design pack is approved)
-/frontend/

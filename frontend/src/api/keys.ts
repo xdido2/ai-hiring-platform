@@ -1,0 +1,21 @@
+/** Query keys in one place, so invalidation after a write is never a guess. */
+export const qk = {
+  me: ["me"] as const,
+  jobs: (status?: string) => ["jobs", status ?? "all"] as const,
+  jobsAll: ["jobs"] as const,
+  job: (id: string) => ["job", id] as const,
+  rubrics: (jobId: string) => ["rubrics", jobId] as const,
+  documents: (jobId: string) => ["documents", jobId] as const,
+  pipeline: (jobId: string, stage: string | undefined, sort: string) => ["pipeline", jobId, stage ?? "all", sort] as const,
+  pipelineAll: (jobId: string) => ["pipeline", jobId] as const,
+  stageCounts: (jobId: string) => ["stage-counts", jobId] as const,
+  application: (id: string) => ["application", id] as const,
+  invites: (appId: string) => ["invites", appId] as const,
+  sessions: (appId: string) => ["sessions", appId] as const,
+  transcript: (sessionId: string) => ["transcript", sessionId] as const,
+  scorecard: (appId: string) => ["scorecard", appId] as const,
+  decisionRecord: (appId: string) => ["decision-record", appId] as const,
+  audit: (type: string, id: string) => ["audit", type, id] as const,
+  conversations: ["conversations"] as const,
+  messages: (id: string) => ["messages", id] as const,
+};
