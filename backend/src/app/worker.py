@@ -1,7 +1,9 @@
-"""ARQ worker: ingestion, recording finalize, and the session reaper.
+"""ARQ worker: ingestion, grading, recording finalize, and the session reaper.
 
 Delivery is at-least-once (NFR-08), so every job is idempotent by key:
 - ingest_document     by document status + (document_id, chunk_index)
+- grade_session       by grading_runs.idempotency_key
+- resume_grading      by the run's status (only awaiting_review resumes)
 - finalize_recording  by recording_status (ready is a no-op; the object is overwritten, never appended)
 
 The worker holds no model (ADR-0013): embeddings and reranking are gateway
@@ -24,8 +26,10 @@ from app.adapters.gateway.limiter import SlotTimeout
 from app.adapters.registry import Providers, build_providers
 from app.config import ConfigurationError, Settings, get_settings
 from app.db.session import make_engine, make_sessionmaker
+from app.graphs.checkpointer import open_checkpointer
+from app.graphs.grading.graph import build_grading_graph
 from app.observability.logging import configure_logging
-from app.services import ingestion, interview_session, recording
+from app.services import grading, ingestion, interview_session, recording
 
 log = logging.getLogger("app.worker")
 TRANSIENT = (GatewayUnavailable, GatewayRateLimited, SlotTimeout, ConnectionError)
@@ -51,11 +55,16 @@ async def init_context(
     ctx["providers"] = providers or build_providers(settings, redis, with_vad=False)
     ctx["owns_providers"] = providers is None
     await ctx["providers"].storage.ensure_buckets(settings.bucket_documents, settings.bucket_audio)
+    ctx["checkpointer_cm"] = open_checkpointer(settings)
+    checkpointer = await ctx["checkpointer_cm"].__aenter__()
+    ctx["grading_graph"] = build_grading_graph(checkpointer)
     log.info("worker started")
 
 
 async def shutdown(ctx: dict[str, Any]) -> None:
     # Tolerates a startup that failed half-way, so the real error stays the one reported.
+    if "checkpointer_cm" in ctx:
+        await ctx["checkpointer_cm"].__aexit__(None, None, None)
     if ctx.get("owns_providers") and "providers" in ctx:
         await ctx["providers"].aclose()
     if "redis_client" in ctx:
@@ -74,6 +83,25 @@ async def ingest_document(ctx: dict[str, Any], document_id: str) -> str:
         # down is retried, not lost (ADR-0013).
         raise Retry(defer=min(300, 10 * ctx.get("job_try", 1))) from error
     return status.value
+
+
+async def grade_session(ctx: dict[str, Any], session_id: str) -> str | None:
+    run = await grading.run_grading(
+        ctx["sessionmaker"],
+        ctx["providers"],
+        ctx["settings"],
+        ctx["grading_graph"],
+        uuid.UUID(session_id),
+    )
+    return None if run is None else run.status.value
+
+
+async def resume_grading(ctx: dict[str, Any], run_id: str, decision_id: str) -> str | None:
+    run = await grading.resume_after_review(
+        ctx["sessionmaker"], ctx["providers"], ctx["settings"], ctx["grading_graph"],
+        uuid.UUID(run_id), uuid.UUID(decision_id),
+    )  # fmt: skip
+    return None if run is None else run.status.value
 
 
 async def finalize_recording(ctx: dict[str, Any], session_id: str) -> str:
@@ -99,7 +127,7 @@ def _redis_settings() -> RedisSettings | None:
 
 
 class WorkerSettings:
-    functions = [ingest_document, finalize_recording]  # noqa: RUF012
+    functions = [ingest_document, grade_session, resume_grading, finalize_recording]  # noqa: RUF012
     cron_jobs = [cron(reap_sessions, second={0, 15, 30, 45}, run_at_startup=True, unique=True)]  # noqa: RUF012
     on_startup = startup
     on_shutdown = shutdown
