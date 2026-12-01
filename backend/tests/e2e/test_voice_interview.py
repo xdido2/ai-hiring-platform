@@ -14,7 +14,8 @@ from typing import Any
 import numpy as np
 
 from app.adapters.stt.fake import FakeSTT
-from tests.e2e.conftest import Stack
+from tests.conftest import make_settings
+from tests.e2e.conftest import Stack, open_stack
 
 FRAME_SAMPLES = 320  # 20 ms at 16 kHz, what a browser AudioWorklet would send
 
@@ -229,3 +230,62 @@ def test_pause_mid_answer_is_one_answer_not_a_barge_in(stack: Stack) -> None:
     # guarantee is checked: candidate offsets never go negative or backwards.
     offsets = [t["started_ms"] for t in candidates]
     assert offsets == sorted(offsets) and offsets[0] >= 0
+
+
+def test_silence_after_a_question_is_nudged_then_rephrased_then_left() -> None:
+    """EC-B-01: the candidate says nothing at all. The server's silence clock,
+    started when the question finished playing, hands the graph a `silence`
+    turn: first a nudge, then the question rephrased, then the interview moves
+    on instead of waiting forever."""
+    with open_stack(make_settings(silence_nudge_sec=1)) as stack:
+        recruiter = stack.seed_staff()
+        job = stack.open_job(recruiter, interview_mode="voice", max_turns=4)
+        _, invite = stack.apply_and_invite(recruiter, job["id"])
+        ws = stack.connect(stack.start(invite, mode="voice")["session_token"])
+        ws.receive_json()
+
+        def finish_playing() -> dict[str, Any]:
+            start = read_until(ws, is_type("utterance_start"))[-1]
+            end = read_until(ws, is_type("speech_end"))[-1]
+            ws.send_json(
+                {"type": "playback", "utterance_id": end["utterance_id"], "event": "ended"}
+            )
+            return start
+
+        assert finish_playing()["kind"] == "greet"
+        started = time.monotonic()
+        assert finish_playing()["kind"] == "nudge"  # silence 1: "take your time"
+        assert time.monotonic() - started >= 1.0, "never before silence_nudge_sec"
+        assert finish_playing()["kind"] == "rephrase"  # silence 2: the question, simpler
+        moved_on = finish_playing()["kind"]  # silence 3: given up, the interview goes on
+        assert moved_on not in ("nudge", "rephrase"), moved_on
+        stack.disconnect(ws)
+
+
+def test_talking_resets_the_silence_clock() -> None:
+    """Speech is a sign of life even before the answer is over: no nudge while
+    the candidate is talking or right after."""
+    stt = FakeSTT()
+    stt.script("I am a backend developer with five years of Python experience.")
+    with open_stack(make_settings(silence_nudge_sec=2)) as stack:
+        stack.providers.stt = stt
+        recruiter = stack.seed_staff()
+        job = stack.open_job(recruiter, interview_mode="voice", max_turns=3)
+        _, invite = stack.apply_and_invite(recruiter, job["id"])
+        ws = stack.connect(stack.start(invite, mode="voice")["session_token"])
+        ws.receive_json()
+        greeting = read_until(ws, is_type("speech_end"))[-1]
+        ws.send_json(
+            {"type": "playback", "utterance_id": greeting["utterance_id"], "event": "ended"}
+        )
+        send_audio(ws, tone(1500))  # talking...
+        time.sleep(2.5)  # ...past silence_nudge_sec, but the turn is not over yet
+        send_audio(ws, tone(500) + silence(900))
+        seen = read_until(ws, is_type("utterance_start"))
+        kinds = [
+            m["kind"] for m in seen if isinstance(m, dict) and m.get("type") == "utterance_start"
+        ]
+        assert "nudge" not in kinds and any(
+            isinstance(m, dict) and m.get("type") == "turn_committed" for m in seen
+        ), seen
+        stack.disconnect(ws)

@@ -8,7 +8,7 @@ Three independent settings (NFR-03), all milliseconds:
 - chunk_pause    (~250): a pause this long may close a chunk...
 - min_chunk      (~2000): ...but only if the chunk is at least this long,
   so a breath does not produce a 300 ms upload billed as a whole second;
-- end_of_turn    (300-800): a pause this long ends the turn.
+- end_of_turn    (300-2000, 1200 in config): a pause this long ends the turn.
 Plus max_chunk (25 000), a hard cap so one monologue never becomes one huge upload.
 chunk_pause must be shorter than end_of_turn (FAIR-10), or chunking
 degenerates to one upload per answer; config.py enforces it.

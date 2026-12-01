@@ -133,8 +133,10 @@ class Stack:
         return started.json()
 
 
-@pytest.fixture
-def stack(settings: Settings) -> Iterator[Stack]:
+@contextlib.contextmanager
+def open_stack(settings: Settings) -> Iterator[Stack]:
+    """A clean database and Redis, fake providers, the app in a TestClient.
+    Tests that need other settings than the session's call this directly."""
     _truncate()
     sync_redis.Redis.from_url(settings.redis_url).flushdb()
     providers = make_providers()
@@ -148,3 +150,9 @@ def stack(settings: Settings) -> Iterator[Stack]:
                 with contextlib.suppress(Exception):
                     cm.__exit__(None, None, None)
     _truncate()
+
+
+@pytest.fixture
+def stack(settings: Settings) -> Iterator[Stack]:
+    with open_stack(settings) as opened:
+        yield opened

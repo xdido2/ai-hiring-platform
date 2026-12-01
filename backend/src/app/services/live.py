@@ -142,6 +142,10 @@ class LiveInterview:
         # new speech means the answer was not over (see _hold).
         self._awaiting_reply = False
         self._hold_reply = False
+        # Silence clock (EC-B-01): is the candidate mid-utterance, and when was
+        # the last sign of life (speech or typing).
+        self._speaking = False
+        self._last_heard = time.monotonic()
         self._fork_from: str | None = None
         self._run_candidate: tuple[InterviewTurn, CandidateUtterance] | None = None
         self._merge_into: tuple[InterviewTurn, CandidateUtterance] | None = None
@@ -203,7 +207,9 @@ class LiveInterview:
         self._spawn(self._control_loop())
         if self.voice_mode:
             self._start_voice_input()
-            self._spawn(self._prepare_ack_clips())
+            self._spawn(self._silence_loop())
+            if settings.ack_enabled:
+                self._spawn(self._prepare_ack_clips())
         if not state.get("messages"):
             self._spawn(self._run_turn(graph_input={"init": self._init_payload()}))
         else:
@@ -322,6 +328,7 @@ class LiveInterview:
         text = text.strip()[:4000]
         if not text or self.ended:
             return
+        self._last_heard = time.monotonic()
         self._spawn(self._candidate_text(text))
 
     async def handle_control(self, action: str) -> None:
@@ -355,12 +362,16 @@ class LiveInterview:
             return
         for event in self._voice.feed(pcm16):
             if isinstance(event, SpeechStarted):
+                self._speaking = True
+                self._last_heard = time.monotonic()
                 await self.transport.send_json({"type": "listening"})
                 if self._awaiting_reply:
                     await self._hold()
                 elif self._current is not None:
                     await self._barge_in()
             elif isinstance(event, TurnEnded):
+                self._speaking = False
+                self._last_heard = time.monotonic()
                 self._dropped_frames = 0
                 self._awaiting_reply = True
                 self._spawn(self._candidate_speech(event))
@@ -402,7 +413,7 @@ class LiveInterview:
 
     async def _candidate_speech(self, ended: TurnEnded) -> None:
         assert self._voice is not None
-        self._spawn(self._play_ack())  # latency hiding (NFR-01): mandatory per ADR-0012
+        self._spawn(self._play_ack())  # latency hiding (ADR-0012); a no-op unless ack_enabled
         try:
             utterance = await self._voice.finish(ended)
         except TimeoutError:
@@ -976,6 +987,34 @@ class LiveInterview:
             if not alive:
                 await self.transport.close(4409, "this interview was opened elsewhere")
                 return
+
+    async def _silence_loop(self) -> None:
+        """EC-B-01: a question that gets no answer at all is not waited on forever.
+        The clock starts when the question has finished playing and is reset
+        by any speech or typing. Past `silence_nudge_sec` the graph gets a
+        `silence` turn: the first one is a gentle nudge, the second rephrases
+        the question, after that the criterion is given up as not_assessed
+        (handle_silence). Nothing fires while the interviewer is speaking, the
+        candidate is talking, or an answer is still being processed."""
+        settings = self.deps.settings
+        while not self.ended:
+            await asyncio.sleep(1.0)
+            if not self.voice_mode or self.ended:
+                continue
+            busy = (
+                self._current is not None  # a question or reply is still playing
+                or self._speaking
+                or self._awaiting_reply  # an answer is between STT and the reply
+                or self._merge_into is not None  # half an answer is waiting for the rest
+                or self._turn_lock.locked()
+            )
+            if busy:
+                continue
+            quiet_since = max(self._question_at, self._last_heard)
+            if time.monotonic() - quiet_since < settings.silence_nudge_sec:
+                continue
+            self._last_heard = time.monotonic()  # one silence turn per window
+            self._spawn(self._submit(None, "silence"))
 
     async def _control_loop(self) -> None:
         pubsub = self.deps.redis.pubsub()

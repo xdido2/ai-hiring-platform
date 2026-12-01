@@ -66,6 +66,8 @@ def make_settings(**overrides: Any) -> Settings:
         "embeddings_provider": "fake",
         "reranker_provider": "fake",
         "vad_provider": "energy",
+        # The synthetic voice tests are timed against a 600 ms end-of-turn window.
+        "end_of_turn_ms": 600,
         "rerank_cutoff": 0.1,
         "gateway_wait_timeout_sec": 2.0,
     }

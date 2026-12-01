@@ -162,7 +162,9 @@ class Settings(BaseSettings):
 
     # ------------------------------------------------------------ S11 voice
     sample_rate: int = 16_000  # internal format: 16 kHz mono PCM16 (stack.md §6)
-    end_of_turn_ms: int = Field(default=600, ge=300, le=800)  # NFR-03
+    # NFR-03 proposed 300-800 ms. Raised after the first live interviews: at
+    # 600 ms a one-second thinking pause ended the answer.
+    end_of_turn_ms: int = Field(default=1200, ge=300, le=2000)
     chunk_pause_ms: int = 250  # NFR-03, ADR-0012
     min_chunk_ms: int = 2_000
     max_chunk_ms: int = 25_000
@@ -172,6 +174,10 @@ class Settings(BaseSettings):
     stt_hard_ceiling_sec: float = 8.0  # EC-S-03
     low_stt_confidence: float = 0.6  # EC-S-02
     max_dropped_frames_per_turn: int = 50  # EC-M-06
+    # ADR-0012 latency hiding: a short clip as soon as the turn ends. Off by
+    # default since live use: right after a pause it sounded like the
+    # interviewer cutting in, and _hold already absorbs a resumed answer silently.
+    ack_enabled: bool = False
     ack_phrases: CsvTuple = ("Tushunarli.", "Yaxshi.")
 
     @model_validator(mode="after")
