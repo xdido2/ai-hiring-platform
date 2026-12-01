@@ -1,0 +1,14 @@
+{
+  "pass_threshold": "0.6",
+  "criteria": [
+    {"code": "db_migrations", "title": "Database migrations", "kind": "must_check_topic", "weight": "0.4",
+     "description": "Met: has run schema migrations in production with Alembic or similar, explains backward compatibility and how a rollback is tested. Partially met: has written migrations but cannot explain safety. Not met: no real migration experience.",
+     "probe_hint": "Ask how they ran a risky PostgreSQL schema migration in production and how they would roll it back"},
+    {"code": "async_python", "title": "Async Python", "kind": "required_skill", "weight": "0.4",
+     "description": "Met: explains the asyncio event loop, why blocking calls hurt, and how FastAPI runs async vs sync endpoints, with a real example. Partially met: uses async/await without explaining the model. Not met: confuses async with threads or cannot explain it.",
+     "probe_hint": "Ask about a FastAPI service they built with asyncio and a performance problem they solved"},
+    {"code": "testing", "title": "Testing discipline", "kind": "required_skill", "weight": "0.2",
+     "description": "Met: writes isolated tests (transaction rollback or equivalent) and explains why shared state breaks suites. Partially met: writes tests without isolation. Not met: does not test.",
+     "probe_hint": "Ask how they keep database tests isolated from each other"}
+  ]
+}

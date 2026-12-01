@@ -1,0 +1,45 @@
+{
+  "generated_at": "2026-11-28T07:55:02+00:00",
+  "language": "uz",
+  "end_of_turn_ms": 600,
+  "session_id": "73a6505a-323a-40d3-94fc-ea81151864dd",
+  "application_id": "48009b25-5497-49be-9bc3-892f44bd78db",
+  "turns": [
+    {
+      "answer_ms": 14940,
+      "ttfa_ack_ms": 406,
+      "ttfa_content_ms": 3126,
+      "stt_tail_ms": 757,
+      "stt_confidence": "0.8847",
+      "llm_ttft_ms": 465,
+      "tts_first_sentence_ms": 766
+    },
+    {
+      "answer_ms": 21840,
+      "ttfa_ack_ms": -9273,
+      "ttfa_content_ms": 2678,
+      "stt_tail_ms": 440,
+      "stt_confidence": "0.9469",
+      "llm_ttft_ms": 236,
+      "tts_first_sentence_ms": 765
+    },
+    {
+      "answer_ms": 16970,
+      "ttfa_ack_ms": 427,
+      "ttfa_content_ms": 3406,
+      "stt_tail_ms": 619,
+      "stt_confidence": "0.9471",
+      "llm_ttft_ms": 350,
+      "tts_first_sentence_ms": 724
+    },
+    {
+      "answer_ms": 20320,
+      "ttfa_ack_ms": 455,
+      "ttfa_content_ms": 1540,
+      "stt_tail_ms": 306,
+      "stt_confidence": "0.8665",
+      "llm_ttft_ms": 190,
+      "tts_first_sentence_ms": 357
+    }
+  ]
+}

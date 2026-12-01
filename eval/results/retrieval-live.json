@@ -1,0 +1,19 @@
+{
+  "generated_at": "2026-11-28T07:57:48+00:00",
+  "machine": "Darwin arm64 Python 3.13.12",
+  "no_rerank": {
+    "recall@1": 0.95,
+    "recall@3": 1.0,
+    "recall@5": 1.0,
+    "mrr": 0.975,
+    "ms_per_query": 66
+  },
+  "rerank": {
+    "recall@1": 1.0,
+    "recall@3": 1.0,
+    "recall@5": 1.0,
+    "mrr": 1.0,
+    "ms_per_query": 238
+  },
+  "queries": 20
+}

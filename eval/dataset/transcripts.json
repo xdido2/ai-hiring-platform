@@ -1,0 +1,42 @@
+[
+  {
+    "name": "strong",
+    "gold": {"db_migrations": "met", "async_python": "met", "testing": "met"},
+    "turns": [
+      ["interviewer", "Could you briefly introduce yourself?"],
+      ["candidate", "I am a backend engineer with six years of Python, mostly FastAPI and PostgreSQL services."],
+      ["interviewer", "How did you run a risky PostgreSQL schema migration in production?"],
+      ["candidate", "We split it into backward compatible steps: first a nullable column, then a batched backfill, then the NOT NULL constraint. I wrote the Alembic downgrade and tested it on a copy of production before the release."],
+      ["interviewer", "Tell me about a FastAPI service you built with asyncio."],
+      ["candidate", "Our pricing API was async. A synchronous Redis client was blocking the event loop, so latency spiked for every request; I replaced it with the async client and moved a CPU-heavy report into a background worker."],
+      ["interviewer", "How do you keep database tests isolated?"],
+      ["candidate", "Every test runs inside a transaction that we roll back at the end, so no test sees another test's rows and the suite passes in any order."]
+    ]
+  },
+  {
+    "name": "mixed",
+    "gold": {"db_migrations": "partially_met", "async_python": "met", "testing": "not_assessed"},
+    "turns": [
+      ["interviewer", "Could you briefly introduce yourself?"],
+      ["candidate", "I have been a Python developer for three years at a fintech startup."],
+      ["interviewer", "How did you run a schema migration in production?"],
+      ["candidate", "I wrote some Alembic migrations, mostly adding tables. Someone else on the team deployed them, so I am not sure how they handled rollbacks."],
+      ["interviewer", "Tell me about a service you built with asyncio."],
+      ["candidate", "I built an async FastAPI gateway. I learned that a blocking call like time.sleep stalls the whole event loop, so we used asyncio.sleep and async database drivers everywhere."]
+    ]
+  },
+  {
+    "name": "weak",
+    "gold": {"db_migrations": "not_met", "async_python": "not_met", "testing": "not_met"},
+    "turns": [
+      ["interviewer", "Could you briefly introduce yourself?"],
+      ["candidate", "I mostly build Django admin pages."],
+      ["interviewer", "Have you run database migrations in production?"],
+      ["candidate", "No, I have never run a migration myself, the framework does it."],
+      ["interviewer", "How does async work in Python?"],
+      ["candidate", "Async just means it uses more threads so it is faster, I think."],
+      ["interviewer", "How do you test your code?"],
+      ["candidate", "I do not really write tests, I check things manually in the browser."]
+    ]
+  }
+]

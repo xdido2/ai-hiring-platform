@@ -1,0 +1,9 @@
+Mixed Candidate
+Python developer, 3 years.
+
+EXPERIENCE
+Fintech Startup:
+Built an async FastAPI gateway with PostgreSQL. Wrote Alembic migrations for new tables.
+
+SKILLS
+Python, FastAPI, asyncio, PostgreSQL, Alembic.

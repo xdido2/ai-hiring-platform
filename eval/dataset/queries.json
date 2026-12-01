@@ -1,0 +1,22 @@
+[
+  {"q": "How do you add a new value to a Postgres enum with Alembic?", "doc": "migrations-guide.md", "section": "Enum changes"},
+  {"q": "Does autogenerate notice enum changes?", "doc": "migrations-guide.md", "section": "Enum changes"},
+  {"q": "What makes a production migration backward compatible?", "doc": "migrations-guide.md", "section": "Safe production migrations"},
+  {"q": "Should I rename a column that the running code still reads?", "doc": "migrations-guide.md", "section": "Safe production migrations"},
+  {"q": "How to build an index on a big table without blocking writes?", "doc": "migrations-guide.md", "section": "Locks and long migrations"},
+  {"q": "What is lock_timeout good for during ALTER TABLE?", "doc": "migrations-guide.md", "section": "Locks and long migrations"},
+  {"q": "What does every Alembic revision contain?", "doc": "migrations-guide.md", "section": "Alembic basics"},
+  {"q": "Why does time.sleep slow down an asyncio server?", "doc": "async-guide.md", "section": "The event loop"},
+  {"q": "When does a coroutine give control back to the loop?", "doc": "async-guide.md", "section": "The event loop"},
+  {"q": "Where does FastAPI run a plain def endpoint?", "doc": "async-guide.md", "section": "FastAPI concurrency"},
+  {"q": "Where should CPU heavy work go in a FastAPI app?", "doc": "async-guide.md", "section": "FastAPI concurrency"},
+  {"q": "What happens to a task when wait_for times out?", "doc": "async-guide.md", "section": "Cancellation and timeouts"},
+  {"q": "Is it fine to catch and ignore CancelledError?", "doc": "async-guide.md", "section": "Cancellation and timeouts"},
+  {"q": "Why not hold a database connection during an external API call?", "doc": "async-guide.md", "section": "Connection pools"},
+  {"q": "How should tests avoid seeing each other's rows?", "doc": "testing-security.md", "section": "Test isolation"},
+  {"q": "Why do tests pass alone but fail together?", "doc": "testing-security.md", "section": "Test isolation"},
+  {"q": "Is SHA-256 acceptable for storing passwords?", "doc": "testing-security.md", "section": "Password storage"},
+  {"q": "What is the algorithm confusion attack on JWT?", "doc": "testing-security.md", "section": "JWT validation"},
+  {"q": "Should login errors say whether the email exists?", "doc": "testing-security.md", "section": "Rate limiting"},
+  {"q": "Migratsiyada indeks yaratish yozishni bloklamasligi uchun nima qilish kerak?", "doc": "migrations-guide.md", "section": "Locks and long migrations"}
+]

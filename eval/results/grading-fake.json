@@ -1,0 +1,160 @@
+{
+  "generated_at": "2026-11-28T07:57:38+00:00",
+  "machine": "Darwin arm64 Python 3.13.12",
+  "runs": 5,
+  "transcripts": {
+    "strong": {
+      "gold": {
+        "db_migrations": "met",
+        "async_python": "met",
+        "testing": "met"
+      },
+      "modal_verdicts": {
+        "async_python": "met",
+        "db_migrations": "met",
+        "testing": "met"
+      },
+      "per_run": [
+        {
+          "db_migrations": "met",
+          "async_python": "met",
+          "testing": "met"
+        },
+        {
+          "db_migrations": "met",
+          "async_python": "met",
+          "testing": "met"
+        },
+        {
+          "db_migrations": "met",
+          "async_python": "met",
+          "testing": "met"
+        },
+        {
+          "db_migrations": "met",
+          "async_python": "met",
+          "testing": "met"
+        },
+        {
+          "db_migrations": "met",
+          "async_python": "met",
+          "testing": "met"
+        }
+      ],
+      "consistency": {
+        "async_python": 1.0,
+        "db_migrations": 1.0,
+        "testing": 1.0
+      },
+      "identical_verdict_share": 1.0,
+      "gold_agreement": 1.0,
+      "quotes": {
+        "verified_exact": 15
+      },
+      "quote_verified_share": 1.0,
+      "seconds_per_run": 0.15
+    },
+    "mixed": {
+      "gold": {
+        "db_migrations": "partially_met",
+        "async_python": "met",
+        "testing": "not_assessed"
+      },
+      "modal_verdicts": {
+        "async_python": "met",
+        "db_migrations": "met",
+        "testing": "partially_met"
+      },
+      "per_run": [
+        {
+          "db_migrations": "met",
+          "async_python": "met",
+          "testing": "partially_met"
+        },
+        {
+          "db_migrations": "met",
+          "async_python": "met",
+          "testing": "partially_met"
+        },
+        {
+          "db_migrations": "met",
+          "async_python": "met",
+          "testing": "partially_met"
+        },
+        {
+          "db_migrations": "met",
+          "async_python": "met",
+          "testing": "partially_met"
+        },
+        {
+          "db_migrations": "met",
+          "async_python": "met",
+          "testing": "partially_met"
+        }
+      ],
+      "consistency": {
+        "async_python": 1.0,
+        "db_migrations": 1.0,
+        "testing": 1.0
+      },
+      "identical_verdict_share": 1.0,
+      "gold_agreement": 0.333,
+      "quotes": {
+        "verified_exact": 15
+      },
+      "quote_verified_share": 1.0,
+      "seconds_per_run": 0.11
+    },
+    "weak": {
+      "gold": {
+        "db_migrations": "not_met",
+        "async_python": "not_met",
+        "testing": "not_met"
+      },
+      "modal_verdicts": {
+        "async_python": "met",
+        "db_migrations": "partially_met",
+        "testing": "partially_met"
+      },
+      "per_run": [
+        {
+          "db_migrations": "partially_met",
+          "async_python": "met",
+          "testing": "partially_met"
+        },
+        {
+          "db_migrations": "partially_met",
+          "async_python": "met",
+          "testing": "partially_met"
+        },
+        {
+          "db_migrations": "partially_met",
+          "async_python": "met",
+          "testing": "partially_met"
+        },
+        {
+          "db_migrations": "partially_met",
+          "async_python": "met",
+          "testing": "partially_met"
+        },
+        {
+          "db_migrations": "partially_met",
+          "async_python": "met",
+          "testing": "partially_met"
+        }
+      ],
+      "consistency": {
+        "async_python": 1.0,
+        "db_migrations": 1.0,
+        "testing": 1.0
+      },
+      "identical_verdict_share": 1.0,
+      "gold_agreement": 0.0,
+      "quotes": {
+        "verified_exact": 15
+      },
+      "quote_verified_share": 1.0,
+      "seconds_per_run": 0.11
+    }
+  }
+}

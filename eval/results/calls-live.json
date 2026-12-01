@@ -1,0 +1,9 @@
+{
+  "generated_at": "2026-11-28T07:57:48+00:00",
+  "machine": "Darwin arm64 Python 3.13.12",
+  "gateway_calls": {
+    "embeddings": 43,
+    "rerank": 20
+  },
+  "total": 63
+}
