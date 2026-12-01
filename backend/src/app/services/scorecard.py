@@ -1,4 +1,4 @@
-"""Recruiter read models: scorecard, transcript, recording, decision record, comparison.
+"""Recruiter read models: scorecard, transcript, recording, decision record.
 
 Every function starts from the principal's visible applications, so a
 recruiter cannot read another recruiter's candidates by guessing ids (404).
